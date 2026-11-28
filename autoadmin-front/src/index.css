@@ -7,6 +7,10 @@
   --text-muted: #64748b;
   --border-color: #e2e8f0;
   --hover-sidebar: #333a48;
+
+  /* Tipografía */
+  --fuente-texto: 'Barlow', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --fuente-titulos: 'Barlow Semi Condensed', 'Barlow', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 
 [data-theme='dark'] {
@@ -23,6 +27,10 @@
 body {
   margin: 0;
   padding: 0;
+  font-family: var(--fuente-texto);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
   background-color: var(--bg-main);
   color: var(--text-main);
   transition: background-color 0.3s ease, color 0.3s ease;
@@ -31,6 +39,32 @@ body {
 
 * {
   box-sizing: border-box;
+}
+
+/* --- TIPOGRAFÍA --- */
+
+/* Botones e inputs no heredan la fuente por defecto */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* Títulos con la variante semi condensada */
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--fuente-titulos);
+  font-weight: 700;
+  letter-spacing: 0.1px;
+}
+
+/* Cifras alineadas en columnas (dinero, estadísticas, tablas) */
+table,
+.tarjeta-numero {
+  font-variant-numeric: tabular-nums;
 }
 
 /* --- GRIDS RESPONSIVE --- */
@@ -210,7 +244,7 @@ body {
   display: flex;
   height: 100vh;
   overflow: hidden;
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: var(--fuente-texto);
   background-color: var(--bg-main);
   text-align: left;
   transition: background-color 0.3s;

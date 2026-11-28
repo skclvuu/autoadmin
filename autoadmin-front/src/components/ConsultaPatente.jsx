@@ -1,180 +1,1147 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import {
+  Search,
+  CarFront,
+  UserRound,
+  ClipboardList,
+  Bot,
+  RefreshCw,
+  AlertCircle,
+  AlertTriangle,
+  Info,
+  Sparkles,
+  ShieldCheck,
+  Clock3,
+  Wrench
+} from 'lucide-react'
+
+// ==========================================
+// FUNCIONES DE FORMATO
+// ==========================================
+
+const dinero = (valor) =>
+  new Intl.NumberFormat('es-CL', {
+    style: 'currency',
+    currency: 'CLP',
+    maximumFractionDigits: 0
+  }).format(Number(valor) || 0)
+
+function fechaChile(valor) {
+  if (!valor) return 'Sin fecha'
+
+  const fecha = new Date(valor)
+
+  if (Number.isNaN(fecha.getTime())) {
+    return 'Sin fecha'
+  }
+
+  return fecha.toLocaleDateString('es-CL', {
+    timeZone: 'UTC'
+  })
+}
+
+function coloresEstado(estado) {
+  const valor = String(estado || '').toLowerCase()
+
+  if (valor.includes('termin') || valor.includes('finaliz')) {
+    return {
+      fondo: '#dcfce7',
+      texto: '#166534'
+    }
+  }
+
+  if (valor.includes('proceso')) {
+    return {
+      fondo: '#dbeafe',
+      texto: '#1d4ed8'
+    }
+  }
+
+  if (valor.includes('pendiente')) {
+    return {
+      fondo: '#ffedd5',
+      texto: '#c2410c'
+    }
+  }
+
+  if (valor.includes('ingres')) {
+    return {
+      fondo: '#fef3c7',
+      texto: '#92400e'
+    }
+  }
+
+  return {
+    fondo: '#e2e8f0',
+    texto: '#475569'
+  }
+}
+
+function mostrarDato(valor) {
+  return valor === null ||
+    valor === undefined ||
+    valor === ''
+    ? 'Sin registrar'
+    : valor
+}
+
+// ==========================================
+// SEPARAR RESPUESTA DE GEMINI
+// ==========================================
+
+function separarRecomendacion(texto) {
+  const contenido = String(texto || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\*\*/g, '')
+    .trim()
+
+  if (!contenido) {
+    return {
+      falla: '',
+      recomendacion: ''
+    }
+  }
+
+  const coincidencia = contenido.match(
+    /posible falla futura\s*:\s*([\s\S]*?)\s*se recomienda\s*:\s*([\s\S]*)/i
+  )
+
+  if (coincidencia) {
+    return {
+      falla: coincidencia[1].trim(),
+      recomendacion: coincidencia[2].trim()
+    }
+  }
+
+  return {
+    falla: '',
+    recomendacion: contenido
+  }
+}
+
+// ==========================================
+// CONSULTAS AL BACKEND
+// ==========================================
+
+async function consultarAPI(ruta, opciones = {}) {
+  const token = localStorage.getItem('token')
+
+  const respuesta = await fetch(ruta, {
+    ...opciones,
+    headers: {
+      Accept: 'application/json',
+      ...(token
+        ? { Authorization: `Bearer ${token}` }
+        : {}),
+      ...(opciones.body
+        ? { 'Content-Type': 'application/json' }
+        : {}),
+      ...opciones.headers
+    }
+  })
+
+  const datos = await respuesta
+    .json()
+    .catch(() => ({}))
+
+  if (!respuesta.ok) {
+    if (respuesta.status === 401) {
+      throw new Error(
+        'Tu sesión ha expirado. Vuelve a iniciar sesión.'
+      )
+    }
+
+    throw new Error(
+      datos.error ||
+      datos.mensaje ||
+      `Error HTTP ${respuesta.status}`
+    )
+  }
+
+  return datos
+}
+
+// ==========================================
+// FICHA DE DATOS
+// ==========================================
+
+function Ficha({ campos }) {
+  return (
+    <div className="aa-consulta-ficha">
+      {campos.map(([etiqueta, valor]) => (
+        <div key={etiqueta} className="aa-consulta-ficha-item">
+          <span className="aa-consulta-etiqueta">
+            {etiqueta}
+          </span>
+
+          <strong className="aa-consulta-valor">
+            {mostrarDato(valor)}
+          </strong>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// ==========================================
+// COMPONENTE PRINCIPAL
+// ==========================================
 
 export default function ConsultaPatente() {
   const [patente, setPatente] = useState('')
   const [datos, setDatos] = useState(null)
+
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState('')
 
-  // Estados exclusivos para la Inteligencia Artificial
   const [cargandoIA, setCargandoIA] = useState(false)
-  const [recomendacionIA, setRecomendacionIA] = useState(null)
+  const [recomendacionIA, setRecomendacionIA] = useState('')
+  const [errorIA, setErrorIA] = useState('')
+  const [informacionIA, setInformacionIA] = useState(null)
 
-  const buscarPatente = async (e) => {
-    e.preventDefault()
-    if (!patente.trim()) return
+  const controladorConsultaRef = useRef(null)
+  const controladorIARef = useRef(null)
+  const ultimaConsultaRef = useRef(0)
+
+  useEffect(() => {
+    return () => {
+      controladorConsultaRef.current?.abort()
+      controladorIARef.current?.abort()
+    }
+  }, [])
+
+  // ==========================================
+  // BUSCAR VEHÍCULO
+  // ==========================================
+
+  const buscarPatente = async (evento) => {
+    evento.preventDefault()
+
+    const patenteBuscada = patente.trim().toUpperCase()
+
+    if (!patenteBuscada) return
+
+    controladorConsultaRef.current?.abort()
+    controladorIARef.current?.abort()
+
+    const controlador = new AbortController()
+    controladorConsultaRef.current = controlador
+
+    ultimaConsultaRef.current += 1
 
     setCargando(true)
+    setCargandoIA(false)
     setError('')
+    setErrorIA('')
     setDatos(null)
-    setRecomendacionIA(null)
+    setRecomendacionIA('')
+    setInformacionIA(null)
 
     try {
-      const respuesta = await fetch(`/api/consulta/${patente}`)
-      
-      if (respuesta.status === 404) {
-        setError('No se encontraron registros para la patente ingresada.')
+      const resultado = await consultarAPI(
+        `/api/consulta/${encodeURIComponent(patenteBuscada)}`,
+        {
+          method: 'GET',
+          signal: controlador.signal
+        }
+      )
+
+      if (!resultado?.vehiculo) {
+        throw new Error(
+          'El servidor no devolvió información del vehículo.'
+        )
+      }
+
+      if (!controlador.signal.aborted) {
+        setDatos({
+          vehiculo: resultado.vehiculo,
+          historial: Array.isArray(resultado.historial)
+            ? resultado.historial
+            : []
+        })
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        console.error(
+          'Error al consultar patente:',
+          err
+        )
+
+        setError(
+          err.message ||
+          'Error al comunicarse con el servidor.'
+        )
+      }
+    } finally {
+      if (!controlador.signal.aborted) {
         setCargando(false)
+      }
+    }
+  }
+
+  // ==========================================
+  // SOLICITAR RECOMENDACIÓN A GEMINI
+  // ==========================================
+
+  const analizarHistorial = async () => {
+    const vehiculo = datos?.vehiculo
+
+    if (!vehiculo?.patente || cargandoIA) return
+
+    controladorIARef.current?.abort()
+
+    const controlador = new AbortController()
+    controladorIARef.current = controlador
+
+    const numeroConsulta = ++ultimaConsultaRef.current
+
+    setCargandoIA(true)
+    setErrorIA('')
+    setRecomendacionIA('')
+    setInformacionIA(null)
+
+    try {
+      const resultado = await consultarAPI(
+        '/api/ia/analizar-vehiculo',
+        {
+          method: 'POST',
+          signal: controlador.signal,
+          body: JSON.stringify({
+            patente: vehiculo.patente
+          })
+        }
+      )
+
+      if (
+        controlador.signal.aborted ||
+        numeroConsulta !== ultimaConsultaRef.current
+      ) {
         return
       }
 
-      if (respuesta.ok) {
-        const data = await respuesta.json()
-        setDatos(data)
-        
-        // Simulación de la llamada a la API de Inteligencia Artificial
-        setCargandoIA(true)
-        setTimeout(() => {
-          if (data.historial.length === 0) {
-            setRecomendacionIA("✨ El vehículo no registra historial. Se recomienda ofrecer una Inspección General de 360° (frenos, niveles, escáner y correas) para establecer una línea base de mantenimiento preventivo.")
-          } else {
-            setRecomendacionIA("✨ Análisis completado: Basado en el último ingreso, se sugiere revisar el desgaste de pastillas de freno y ofrecer cambio de líquido refrigerante por antigüedad. Revise los soportes del motor si el cliente reporta vibraciones.")
-          }
-          setCargandoIA(false)
-        }, 1500)
-
-      } else {
-        setError('Error de conexión con la base de datos.')
+      if (!resultado?.analisis) {
+        throw new Error(
+          'Gemini no devolvió una recomendación válida.'
+        )
       }
-    } catch (error) {
-      console.error('Error:', error)
-      setError('Error al comunicarse con el servidor.')
+
+      setRecomendacionIA(resultado.analisis)
+
+      setInformacionIA({
+        modelo: resultado.modelo,
+        ordenes: resultado.ordenes_analizadas,
+        fecha: resultado.fecha_analisis
+      })
+    } catch (err) {
+      if (
+        err.name !== 'AbortError' &&
+        numeroConsulta === ultimaConsultaRef.current
+      ) {
+        console.error(
+          'Error al consultar Gemini:',
+          err
+        )
+
+        setErrorIA(
+          err.message ||
+          'No fue posible obtener la recomendación.'
+        )
+      }
+    } finally {
+      if (
+        !controlador.signal.aborted &&
+        numeroConsulta === ultimaConsultaRef.current
+      ) {
+        setCargandoIA(false)
+      }
     }
-    
-    setCargando(false)
   }
 
-  const formatearDinero = (monto) => {
-    return new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(monto)
-  }
+  const historial = datos?.historial || []
+  const vehiculo = datos?.vehiculo
 
-  const obtenerColorEstado = (estado) => {
-    switch(estado) {
-      case 'Pendiente': return { bg: '#fee2e2', text: '#b91c1c' }
-      case 'En Proceso': return { bg: '#fef3c7', text: '#b45309' }
-      case 'Terminado': return { bg: '#d1fae5', text: '#047857' }
-      default: return { bg: '#f1f5f9', text: '#475569' }
-    }
-  }
+  const recomendacion = separarRecomendacion(
+    recomendacionIA
+  )
 
   return (
-    <>
-      <p style={{ color: 'var(--text-muted)', margin: '0 0 32px 0' }}>Buscador integrado de historial de vehículos y clientes</p>
-      
-      {/* Buscador Central */}
-      <div style={{ backgroundColor: 'var(--bg-card)', padding: '32px 20px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid var(--border-color)', marginBottom: '32px', textAlign: 'center' }}>
-        <h2 style={{ margin: '0 0 24px 0', color: 'var(--text-main)' }}>Consulta Rápida por Patente</h2>
-        
-        <form onSubmit={buscarPatente} className="search-patente-form">
-          <input 
-            type="text" 
-            value={patente} 
-            onChange={(e) => setPatente(e.target.value.toUpperCase())}
-            placeholder="EJ: AB123CD" 
-            required 
-            style={{ 
-              flex: 1, padding: '16px 24px', fontSize: '18px', borderRadius: '8px', border: '2px solid #cbd5e1', 
-              textTransform: 'uppercase', letterSpacing: '2px', fontWeight: 'bold', outline: 'none', backgroundColor: 'transparent', color: 'var(--text-main)',
-              width: '100%'
-            }} 
+    <div className="aa-consulta-patente">
+      <style>{`
+        .aa-consulta-patente {
+          width: 100%;
+          max-width: 100%;
+          min-width: 0;
+          font-family: inherit;
+          font-size: 14px;
+          color: var(--text-main, #0f172a);
+          padding-bottom: 96px;
+        }
+
+        .aa-consulta-patente *,
+        .aa-consulta-patente *::before,
+        .aa-consulta-patente *::after {
+          box-sizing: border-box;
+        }
+
+        .aa-consulta-titulo {
+          font-size: clamp(20px, 2.4vw, 24px);
+          font-weight: 700;
+          color: var(--text-main, #0f172a);
+          margin: 0 0 7px;
+          line-height: 1.25;
+        }
+
+        .aa-consulta-subtitulo {
+          color: var(--text-muted, #64748b);
+          font-size: 13px;
+          margin: 0 0 22px;
+          line-height: 1.5;
+        }
+
+        .aa-consulta-tarjeta,
+        .aa-consulta-ia {
+          width: 100%;
+          min-width: 0;
+          background: var(--bg-card, #ffffff);
+          border: 1px solid var(--border-color, #e2e8f0);
+          border-radius: 12px;
+          padding: 22px;
+          margin-bottom: 20px;
+          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+        }
+
+        .aa-consulta-tarjeta h3,
+        .aa-consulta-ia h3 {
+          font-size: 17px;
+          color: var(--text-main, #0f172a);
+          margin: 0;
+          line-height: 1.3;
+        }
+
+        .aa-consulta-formulario {
+          display: flex;
+          gap: 12px;
+          flex-wrap: wrap;
+          align-items: stretch;
+          margin-top: 18px;
+        }
+
+        .aa-consulta-input {
+          flex: 1 1 220px;
+          min-width: 0;
+          width: 100%;
+          padding: 12px 15px;
+          border: 1px solid var(--border-color, #cbd5e1);
+          border-radius: 8px;
+          font: inherit;
+          font-size: 15px;
+          color: var(--text-main, #0f172a);
+          background: transparent;
+          text-transform: uppercase;
+          letter-spacing: 1px;
+          font-weight: 600;
+        }
+
+        .aa-consulta-input:focus {
+          outline: 2px solid #93c5fd;
+          border-color: #2563eb;
+        }
+
+        .aa-consulta-boton {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 9px;
+          padding: 12px 20px;
+          background: #2563eb;
+          color: #ffffff;
+          border: 1px solid #2563eb;
+          border-radius: 8px;
+          cursor: pointer;
+          font: inherit;
+          font-size: 14px;
+          font-weight: 600;
+          white-space: nowrap;
+        }
+
+        .aa-consulta-boton:disabled {
+          opacity: .6;
+          cursor: not-allowed;
+        }
+
+        .aa-consulta-boton-ia {
+          background: #7c3aed;
+          border-color: #7c3aed;
+        }
+
+        .aa-consulta-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 20px;
+          margin-bottom: 20px;
+        }
+
+        .aa-consulta-grid .aa-consulta-tarjeta {
+          margin-bottom: 0;
+        }
+
+        .aa-consulta-ficha {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 16px 20px;
+          margin-top: 16px;
+        }
+
+        .aa-consulta-ficha-item {
+          min-width: 0;
+        }
+
+        .aa-consulta-etiqueta {
+          display: block;
+          color: var(--text-muted, #64748b);
+          font-size: 12px;
+          margin-bottom: 4px;
+        }
+
+        .aa-consulta-valor {
+          display: block;
+          font-size: 14px;
+          font-weight: 600;
+          color: var(--text-main, #0f172a);
+          overflow-wrap: anywhere;
+          word-break: break-word;
+        }
+
+        .aa-consulta-seccion-titulo {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          margin-bottom: 16px;
+        }
+
+        .aa-consulta-tabla-wrap {
+          width: 100%;
+          max-width: 100%;
+          overflow-x: auto;
+          -webkit-overflow-scrolling: touch;
+        }
+
+        .aa-consulta-tabla {
+          width: 100%;
+          min-width: 580px;
+          border-collapse: collapse;
+          text-align: left;
+          font-size: 13px;
+        }
+
+        .aa-consulta-tabla th {
+          padding: 12px 10px;
+          color: var(--text-muted, #64748b);
+          border-bottom: 2px solid var(--border-color, #e2e8f0);
+          font-weight: 600;
+          white-space: nowrap;
+        }
+
+        .aa-consulta-tabla td {
+          padding: 13px 10px;
+          border-bottom: 1px solid var(--border-color, #e2e8f0);
+          vertical-align: middle;
+        }
+
+        /* ASISTENTE IA */
+
+        .aa-consulta-ia {
+          position: relative;
+          overflow: hidden;
+        }
+
+        .aa-consulta-ia::before {
+          content: "";
+          position: absolute;
+          top: 0;
+          left: 0;
+          right: 0;
+          height: 4px;
+          background: linear-gradient(
+            90deg,
+            #2563eb,
+            #8b5cf6,
+            #ec4899
+          );
+        }
+
+        .aa-consulta-ia-estado {
+          display: flex;
+          align-items: flex-start;
+          gap: 9px;
+          padding: 13px 15px;
+          border: 1px solid #ddd6fe;
+          background: #f5f3ff;
+          border-radius: 9px;
+          color: #6d28d9;
+          font-size: 13px;
+          line-height: 1.55;
+          margin-bottom: 16px;
+        }
+
+        .aa-consulta-ia-cabecera {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 14px;
+          margin-bottom: 16px;
+        }
+
+        .aa-consulta-ia-cabecera > div {
+          min-width: 0;
+        }
+
+        .aa-consulta-ia-cabecera strong {
+          display: block;
+          font-size: 15px;
+          overflow-wrap: anywhere;
+        }
+
+        .aa-consulta-ia-cabecera span {
+          display: block;
+          margin-top: 4px;
+          color: var(--text-muted, #64748b);
+          font-size: 12px;
+        }
+
+        .aa-consulta-ia-resultado {
+          display: grid;
+          gap: 14px;
+        }
+
+        .aa-consulta-ia-tarjeta {
+          padding: 18px;
+          border-radius: 12px;
+          border: 1px solid var(--border-color, #e2e8f0);
+          min-width: 0;
+        }
+
+        .aa-consulta-ia-falla {
+          background: #fffbeb;
+          border-color: #fde68a;
+        }
+
+        .aa-consulta-ia-revision {
+          background: #f0fdf4;
+          border-color: #bbf7d0;
+        }
+
+        .aa-consulta-ia-tarjeta-titulo {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          margin-bottom: 10px;
+          font-size: 15px;
+          font-weight: 700;
+        }
+
+        .aa-consulta-ia-falla .aa-consulta-ia-tarjeta-titulo {
+          color: #92400e;
+        }
+
+        .aa-consulta-ia-revision .aa-consulta-ia-tarjeta-titulo {
+          color: #166534;
+        }
+
+        .aa-consulta-ia-tarjeta p {
+          margin: 0;
+          font-size: 14px;
+          color: #334155;
+          line-height: 1.65;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+
+        .aa-consulta-ia-cargando {
+          padding: 18px;
+          background: transparent;
+          border: 1px dashed var(--border-color, #cbd5e1);
+          border-radius: 10px;
+          color: var(--text-muted, #64748b);
+          font-size: 13px;
+          line-height: 1.6;
+        }
+
+        .aa-consulta-ia-error {
+          display: flex;
+          align-items: flex-start;
+          gap: 9px;
+          padding: 13px 14px;
+          margin: 14px 0 0;
+          border-radius: 8px;
+          background: #fee2e2;
+          color: #991b1b;
+          font-size: 13px;
+          overflow-wrap: anywhere;
+        }
+
+        .aa-consulta-ia-pie {
+          display: flex;
+          gap: 12px 18px;
+          flex-wrap: wrap;
+          margin-top: 16px;
+          font-size: 12px;
+          color: var(--text-muted, #64748b);
+        }
+
+        .aa-consulta-ia-pie span {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
+
+        .aa-consulta-ia-aviso {
+          display: flex;
+          align-items: flex-start;
+          gap: 8px;
+          color: var(--text-muted, #64748b);
+          font-size: 12px;
+          line-height: 1.55;
+          margin-top: 18px;
+        }
+
+        @media (max-width: 900px) {
+          .aa-consulta-grid {
+            grid-template-columns: 1fr;
+          }
+        }
+
+        @media (max-width: 600px) {
+          .aa-consulta-tarjeta,
+          .aa-consulta-ia {
+            padding: 16px;
+            border-radius: 10px;
+            margin-bottom: 16px;
+          }
+
+          .aa-consulta-grid {
+            gap: 16px;
+            margin-bottom: 16px;
+          }
+
+          .aa-consulta-formulario {
+            flex-direction: column;
+            gap: 10px;
+            margin-top: 14px;
+          }
+
+          .aa-consulta-patente {
+            padding-top: 56px; /* espacio para el botón flotante del menú */
+          }
+
+          /* En columna, flex-basis pasaba a ser la ALTURA (220px) */
+          .aa-consulta-input {
+            flex: 0 0 auto;
+            width: 100%;
+            height: 46px;
+          }
+
+          .aa-consulta-boton {
+            width: 100%;
+          }
+
+          .aa-consulta-ficha {
+            grid-template-columns: 1fr;
+            gap: 12px;
+          }
+
+          .aa-consulta-ia-cabecera {
+            flex-direction: column;
+            align-items: stretch;
+          }
+
+          .aa-consulta-boton-ia {
+            width: 100%;
+          }
+
+          .aa-consulta-ia-tarjeta {
+            padding: 14px;
+          }
+        }
+      `}</style>
+
+      {/* ENCABEZADO */}
+
+      <h2 className="aa-consulta-titulo">
+        Consulta por patente
+      </h2>
+
+      <p className="aa-consulta-subtitulo">
+        Busca un vehículo, revisa su historial de
+        reparaciones y obtiene recomendaciones
+        preventivas mediante inteligencia artificial.
+      </p>
+
+      {/* BUSCADOR */}
+
+      <div className="aa-consulta-tarjeta">
+        <div className="aa-consulta-seccion-titulo">
+          <Search size={21} color="#2563eb" />
+          <h3>Buscar vehículo</h3>
+        </div>
+
+        <form
+          className="aa-consulta-formulario"
+          onSubmit={buscarPatente}
+        >
+          <input
+            className="aa-consulta-input"
+            type="text"
+            value={patente}
+            onChange={(evento) =>
+              setPatente(evento.target.value.toUpperCase())
+            }
+            placeholder="Ej.: PRUEBA01"
+            aria-label="Patente del vehículo"
+            required
+            maxLength={12}
           />
-          <button type="submit" disabled={cargando} style={{ backgroundColor: '#2563eb', color: 'white', border: 'none', padding: '0 32px', borderRadius: '8px', fontSize: '16px', fontWeight: '600', cursor: cargando ? 'not-allowed' : 'pointer', transition: 'background-color 0.2s' }}>
-            {cargando ? 'Buscando...' : 'Buscar'}
+
+          <button
+            className="aa-consulta-boton"
+            type="submit"
+            disabled={cargando}
+          >
+            {cargando
+              ? <RefreshCw size={18} />
+              : <Search size={18} />}
+
+            {cargando
+              ? 'Buscando...'
+              : 'Consultar patente'}
           </button>
         </form>
 
-        {error && <p style={{ color: '#ef4444', fontWeight: '500', marginTop: '16px' }}>{error}</p>}
+        {error && (
+          <div
+            role="alert"
+            className="aa-consulta-ia-error"
+          >
+            <AlertCircle size={18} style={{ flexShrink: 0 }} />
+            <span>{error}</span>
+          </div>
+        )}
       </div>
 
-      {/* Resultados de la Búsqueda */}
-      {datos && datos.vehiculo && (
-        <div style={{ animation: 'fadeIn 0.5s ease-in' }}>
-          
-          {/* Tarjetas de Información */}
-          <div className="grid-2" style={{ marginBottom: '24px' }}>
-            {/* Tarjeta Auto */}
-            <div style={{ backgroundColor: 'var(--bg-card)', padding: '24px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-              <h3 style={{ margin: '0 0 16px 0', color: 'var(--text-main)', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>Datos del Vehículo</h3>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', fontSize: '15px' }}>
-                <div><span style={{ color: 'var(--text-muted)' }}>Patente:</span> <strong style={{ color: 'var(--text-main)', display: 'block', wordBreak: 'break-word' }}>{datos.vehiculo.patente}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Marca:</span> <strong style={{ color: 'var(--text-main)', display: 'block', wordBreak: 'break-word' }}>{datos.vehiculo.marca}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Modelo:</span> <strong style={{ color: 'var(--text-main)', display: 'block', wordBreak: 'break-word' }}>{datos.vehiculo.modelo}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Año:</span> <strong style={{ color: 'var(--text-main)', display: 'block', wordBreak: 'break-word' }}>{datos.vehiculo.anio}</strong></div>
+      {/* DATOS Y RESULTADOS */}
+
+      {vehiculo && (
+        <>
+          {/* VEHÍCULO Y PROPIETARIO */}
+
+          <div className="aa-consulta-grid">
+            <div className="aa-consulta-tarjeta">
+              <div className="aa-consulta-seccion-titulo">
+                <CarFront size={22} color="#2563eb" />
+                <h3>Datos del vehículo</h3>
               </div>
+
+              <Ficha campos={[
+                ['Patente', vehiculo.patente],
+                ['Marca', vehiculo.marca],
+                ['Modelo', vehiculo.modelo],
+                ['Año', vehiculo.anio]
+              ]} />
             </div>
 
-            {/* Tarjeta Cliente */}
-            <div style={{ backgroundColor: 'var(--bg-card)', padding: '24px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-              <h3 style={{ margin: '0 0 16px 0', color: 'var(--text-main)', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>Propietario Registrado</h3>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', fontSize: '15px' }}>
-                <div><span style={{ color: 'var(--text-muted)' }}>Nombre:</span> <strong style={{ color: 'var(--text-main)', display: 'block', wordBreak: 'break-word' }}>{datos.vehiculo.nombre_cliente}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>RUT:</span> <strong style={{ color: 'var(--text-main)', display: 'block', wordBreak: 'break-word' }}>{datos.vehiculo.rut}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Teléfono:</span> <strong style={{ color: 'var(--text-main)', display: 'block', wordBreak: 'break-word' }}>{datos.vehiculo.telefono || 'N/A'}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>Email:</span> <strong style={{ color: 'var(--text-main)', display: 'block', wordBreak: 'break-word' }}>{datos.vehiculo.email || 'N/A'}</strong></div>
+            <div className="aa-consulta-tarjeta">
+              <div className="aa-consulta-seccion-titulo">
+                <UserRound size={22} color="#2563eb" />
+                <h3>Propietario registrado</h3>
               </div>
+
+              <Ficha campos={[
+                ['Nombre', vehiculo.nombre_cliente],
+                ['RUT', vehiculo.rut],
+                ['Teléfono', vehiculo.telefono],
+                ['Correo', vehiculo.email]
+              ]} />
             </div>
           </div>
 
-          {/* Módulo de Inteligencia Artificial (Estructura Base) */}
-          <div style={{ backgroundColor: '#f8fafc', padding: '24px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '24px', position: 'relative', overflow: 'hidden' }}>
-            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '4px', background: 'linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899)' }}></div>
-            
-            <h3 style={{ margin: '0 0 12px 0', color: '#1e293b', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '20px' }}>🤖</span> Asistente IA AutoAdmin
-            </h3>
+          {/* ASISTENTE IA */}
 
-            {cargandoIA ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', color: '#64748b', fontStyle: 'italic' }}>
-                <div className="spinner-ia"></div> Analizando historial del vehículo y generando recomendaciones...
+          <div className="aa-consulta-ia">
+            <div className="aa-consulta-seccion-titulo">
+              <Bot size={23} color="#7c3aed" />
+              <h3>Asistente IA AutoAdmin</h3>
+            </div>
+
+            <div className="aa-consulta-ia-estado">
+              <ShieldCheck
+                size={19}
+                style={{ flexShrink: 0 }}
+              />
+
+              <span>
+                Análisis mediante Gemini. Se utilizan
+                datos técnicos del vehículo y las
+                descripciones de sus órdenes de trabajo.
+                No se envía la ficha personal del propietario.
+              </span>
+            </div>
+
+            <div className="aa-consulta-ia-cabecera">
+              <div>
+                <strong>
+                  {vehiculo.marca} {vehiculo.modelo}
+                  {' · '}
+                  {vehiculo.patente}
+                </strong>
+
+                <span>
+                  {historial.length}
+                  {' '}
+                  {historial.length === 1
+                    ? 'orden registrada'
+                    : 'órdenes registradas'}
+                </span>
               </div>
-            ) : (
-              <p style={{ margin: 0, color: '#334155', lineHeight: '1.6', fontSize: '15px', fontWeight: '500' }}>
-                {recomendacionIA}
-              </p>
+
+              <button
+                className="aa-consulta-boton aa-consulta-boton-ia"
+                type="button"
+                disabled={cargandoIA || cargando}
+                onClick={analizarHistorial}
+              >
+                {cargandoIA
+                  ? <RefreshCw size={18} />
+                  : <Sparkles size={18} />}
+
+                {cargandoIA
+                  ? 'Analizando historial...'
+                  : recomendacionIA
+                    ? 'Volver a analizar'
+                    : 'Analizar historial con IA'}
+              </button>
+            </div>
+
+            {/* ERROR DE GEMINI */}
+
+            {errorIA && (
+              <div
+                role="alert"
+                className="aa-consulta-ia-error"
+              >
+                <AlertCircle
+                  size={18}
+                  style={{ flexShrink: 0 }}
+                />
+                <span>{errorIA}</span>
+              </div>
             )}
+
+            {/* ESTADO DE CARGA */}
+
+            {cargandoIA && (
+              <div
+                role="status"
+                className="aa-consulta-ia-cargando"
+              >
+                <RefreshCw
+                  size={17}
+                  style={{
+                    display: 'inline-block',
+                    verticalAlign: 'middle',
+                    marginRight: 10
+                  }}
+                />
+
+                Gemini está revisando el historial
+                del vehículo y preparando una
+                recomendación preventiva.
+              </div>
+            )}
+
+            {/* RECOMENDACIÓN FINAL */}
+
+            {!cargandoIA && recomendacionIA && (
+              <>
+                <div className="aa-consulta-ia-resultado">
+                  {recomendacion.falla && (
+                    <div className="aa-consulta-ia-tarjeta aa-consulta-ia-falla">
+                      <div className="aa-consulta-ia-tarjeta-titulo">
+                        <AlertTriangle size={20} />
+                        <span>
+                          Posible falla futura
+                        </span>
+                      </div>
+
+                      <p>{recomendacion.falla}</p>
+                    </div>
+                  )}
+
+                  {recomendacion.recomendacion && (
+                    <div className="aa-consulta-ia-tarjeta aa-consulta-ia-revision">
+                      <div className="aa-consulta-ia-tarjeta-titulo">
+                        <Wrench size={20} />
+                        <span>
+                          Se recomienda
+                        </span>
+                      </div>
+
+                      <p>
+                        {recomendacion.recomendacion}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="aa-consulta-ia-pie">
+                  <span>
+                    <ClipboardList size={15} />
+                    {informacionIA?.ordenes ?? historial.length}
+                    {' '}
+                    órdenes analizadas
+                  </span>
+
+                  <span>
+                    <Bot size={15} />
+                    {informacionIA?.modelo || 'Gemini'}
+                  </span>
+
+                  {informacionIA?.fecha && (
+                    <span>
+                      <Clock3 size={15} />
+                      {new Date(
+                        informacionIA.fecha
+                      ).toLocaleString('es-CL')}
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* ESTADO INICIAL */}
+
+            {!cargandoIA &&
+              !recomendacionIA &&
+              !errorIA && (
+                <div className="aa-consulta-ia-cargando">
+                  Presiona
+                  {' '}
+                  <strong>
+                    Analizar historial con IA
+                  </strong>
+                  {' '}
+                  para obtener una posible falla
+                  futura y una recomendación
+                  de inspección preventiva.
+                </div>
+              )}
+
+            <div className="aa-consulta-ia-aviso">
+              <Info
+                size={16}
+                style={{ flexShrink: 0 }}
+              />
+
+              <span>
+                La recomendación es orientativa,
+                no representa una falla confirmada
+                ni una predicción estadística.
+                Debe ser verificada por un mecánico.
+              </span>
+            </div>
           </div>
 
-          {/* Historial de Órdenes */}
-          <div style={{ backgroundColor: 'var(--bg-card)', padding: '24px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-            <h3 style={{ margin: '0 0 20px 0', color: 'var(--text-main)' }}>Historial de Reparaciones ({datos.historial.length})</h3>
-            
-            {datos.historial.length === 0 ? (
-              <p style={{ color: 'var(--text-muted)' }}>Este vehículo no registra ingresos previos al taller.</p>
+          {/* HISTORIAL DE ÓRDENES */}
+
+          <div className="aa-consulta-tarjeta">
+            <div className="aa-consulta-seccion-titulo">
+              <ClipboardList
+                size={22}
+                color="#2563eb"
+              />
+
+              <h3>
+                Historial de órdenes ({historial.length})
+              </h3>
+            </div>
+
+            {historial.length === 0 ? (
+              <div style={{
+                border: '1px dashed var(--border-color, #cbd5e1)',
+                borderRadius: 9,
+                padding: 24,
+                textAlign: 'center',
+                color: 'var(--text-muted, #64748b)'
+              }}>
+                Este vehículo no tiene órdenes de
+                trabajo registradas en el taller.
+              </div>
             ) : (
-              <div className="table-responsive">
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+              <div className="aa-consulta-tabla-wrap">
+                <table className="aa-consulta-tabla">
                   <thead>
-                    <tr style={{ borderBottom: '2px solid var(--border-color)', color: 'var(--text-muted)', fontSize: '14px' }}>
-                      <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>N° Orden</th>
-                      <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Fecha Ingreso</th>
-                      <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '40%' }}>Detalle Falla</th>
-                      <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Total Estimado</th>
-                      <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Estado</th>
+                    <tr>
+                      <th>N.º orden</th>
+                      <th>Fecha</th>
+                      <th>Diagnóstico / trabajo</th>
+                      <th>Total estimado</th>
+                      <th>Estado</th>
                     </tr>
                   </thead>
+
                   <tbody>
-                    {datos.historial.map((orden) => {
-                      const colores = obtenerColorEstado(orden.estado)
-                      const fecha = new Date(orden.fecha_ingreso).toLocaleDateString('es-CL')
-                      
+                    {historial.map((orden) => {
+                      const colores = coloresEstado(
+                        orden.estado
+                      )
+
                       return (
-                        <tr key={orden.id_orden} style={{ borderBottom: '1px solid var(--border-color)', fontSize: '14px', color: 'var(--text-main)' }}>
-                          <td style={{ padding: '16px 8px', fontWeight: 'bold' }}>#{orden.id_orden}</td>
-                          <td style={{ padding: '16px 8px' }}>{fecha}</td>
-                          <td style={{ padding: '16px 8px' }}>{orden.descripcion_falla}</td>
-                          <td style={{ padding: '16px 8px', fontWeight: '500' }}>{formatearDinero(orden.total_estimado)}</td>
-                          <td style={{ padding: '16px 8px' }}>
-                            <span style={{ backgroundColor: colores.bg, color: colores.text, padding: '4px 10px', borderRadius: '20px', fontSize: '12px', fontWeight: '600' }}>{orden.estado}</span>
+                        <tr key={orden.id_orden}>
+                          <td>
+                            <strong>
+                              #{orden.id_orden}
+                            </strong>
+                          </td>
+
+                          <td style={{
+                            whiteSpace: 'nowrap'
+                          }}>
+                            {fechaChile(
+                              orden.fecha_ingreso
+                            )}
+                          </td>
+
+                          <td style={{
+                            minWidth: '180px',
+                            overflowWrap: 'anywhere',
+                            whiteSpace: 'pre-wrap'
+                          }}>
+                            {orden.descripcion_falla ||
+                              'Sin diagnóstico'}
+                          </td>
+
+                          <td style={{
+                            fontWeight: 600,
+                            whiteSpace: 'nowrap'
+                          }}>
+                            {dinero(
+                              orden.total_estimado
+                            )}
+                          </td>
+
+                          <td>
+                            <span style={{
+                              display: 'inline-block',
+                              padding: '5px 10px',
+                              borderRadius: 20,
+                              fontSize: 12,
+                              fontWeight: 600,
+                              background: colores.fondo,
+                              color: colores.texto,
+                              whiteSpace: 'nowrap'
+                            }}>
+                              {orden.estado || 'Sin estado'}
+                            </span>
                           </td>
                         </tr>
                       )
@@ -183,30 +1150,18 @@ export default function ConsultaPatente() {
                 </table>
               </div>
             )}
+
+            <p style={{
+              color: 'var(--text-muted, #64748b)',
+              fontSize: 12,
+              margin: '16px 0 0'
+            }}>
+              Se incluyen las órdenes registradas,
+              tanto pendientes como finalizadas.
+            </p>
           </div>
-        </div>
+        </>
       )}
-      
-      {/* Animaciones CSS */}
-      <style>{`
-        @keyframes fadeIn {
-          from { opacity: 0; transform: translateY(10px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes spin {
-          0% { transform: rotate(0deg); }
-          100% { transform: rotate(360deg); }
-        }
-        .spinner-ia {
-          width: 18px;
-          height: 18px;
-          border: 2px solid #cbd5e1;
-          border-top-color: #8b5cf6;
-          border-radius: 50%;
-          animation: spin 1s linear infinite;
-          flex-shrink: 0;
-        }
-      `}</style>
-    </>
+    </div>
   )
 }

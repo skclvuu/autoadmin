@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
-import { LayoutDashboard, Users, Car, Wrench, FileText, Search, LogOut, Package, Menu, X, AlertTriangle } from 'lucide-react'
+import { AlertTriangle, X } from 'lucide-react'
+import MenuInicio from './components/MenuInicio'
+import MenuLateralModulo from './components/MenuLateralModulo'
 import Dashboard from './components/Dashboard'
 import Clientes from './components/Clientes'
 import Vehiculos from './components/Vehiculos'
@@ -8,51 +10,114 @@ import Cotizaciones from './components/Cotizaciones'
 import ConsultaPatente from './components/ConsultaPatente'
 import Inventario from './components/Inventario'
 import Login from './components/Login'
+import Trabajadores from './components/Trabajadores'
+import ChatbotAdministrativo from './components/ChatbotAdministrativo'
+
+const MODULOS_POR_ROL = {
+  administrador: [
+    'Panel principal',
+    'Clientes',
+    'Vehículos',
+    'Órdenes de trabajo',
+    'Inventario',
+    'Cotizaciones',
+    'Consulta por patente',
+    'Gestión de Personal'
+  ],
+  secretaria: [
+    'Panel principal',
+    'Clientes',
+    'Vehículos',
+    'Órdenes de trabajo',
+    'Inventario',
+    'Cotizaciones',
+    'Consulta por patente'
+  ]
+}
+
+// Primera opción que se selecciona por defecto al entrar a cada módulo
+const OPCION_INICIAL_POR_MODULO = {
+  'Panel principal': 'resumen',
+  'Clientes': 'directorio',
+  'Vehículos': 'registro',
+  'Órdenes de trabajo': 'gestionar',
+  'Inventario': 'gestion',
+  'Cotizaciones': 'nueva',
+  'Consulta por patente': 'consultar',
+  'Gestión de Personal': 'registrados'
+}
+
+function tienePermisoModulo(rol, nombreModulo) {
+  const rolNormalizado = String(rol || '').trim().toLowerCase()
+  const permitidos = MODULOS_POR_ROL[rolNormalizado] || MODULOS_POR_ROL.administrador
+  return permitidos.includes(nombreModulo)
+}
 
 function App() {
-  // 1. Estado de sesión: Lee el usuario guardado en el navegador
   const [user, setUser] = useState(() => {
-    const savedUser = localStorage.getItem('user')
-    return savedUser ? JSON.parse(savedUser) : null
+    try {
+      const savedUser = localStorage.getItem('user')
+      return savedUser ? JSON.parse(savedUser) : null
+    } catch {
+      return null
+    }
   })
 
-  // 2. Estado de vista: Lee la última vista activa o usa 'Panel principal'
   const [vistaActual, setVistaActual] = useState(() => {
-    return localStorage.getItem('vistaAutoAdmin') || 'Panel principal'
+    return localStorage.getItem('vistaAutoAdmin') || null
   })
 
-  // Estado del menú móvil
-  const [menuAbierto, setMenuAbierto] = useState(false)
+  const [opcionLateralActiva, setOpcionLateralActiva] = useState(() => {
+    const vistaGuardada = localStorage.getItem('vistaAutoAdmin')
+    return vistaGuardada ? (OPCION_INICIAL_POR_MODULO[vistaGuardada] || '') : ''
+  })
 
-  // Estados para la alerta flotante de inventario
   const [stockCriticoAlerta, setStockCriticoAlerta] = useState([])
   const [mostrarAlertaStock, setMostrarAlertaStock] = useState(false)
 
-  // 3. Efecto: Guarda 'vistaActual' en LocalStorage cuando cambia
   useEffect(() => {
-    localStorage.setItem('vistaAutoAdmin', vistaActual)
+    if (!user) {
+      setVistaActual(null)
+      return
+    }
+    if (vistaActual && !tienePermisoModulo(user.rol, vistaActual)) {
+      setVistaActual(null)
+    }
+  }, [user, vistaActual])
+
+  useEffect(() => {
+    if (vistaActual) {
+      localStorage.setItem('vistaAutoAdmin', vistaActual)
+      setOpcionLateralActiva(OPCION_INICIAL_POR_MODULO[vistaActual] || '')
+    } else {
+      localStorage.removeItem('vistaAutoAdmin')
+      setOpcionLateralActiva('')
+    }
   }, [vistaActual])
 
-  // 4. Efecto: Sincroniza el botón "Atrás" del navegador con las vistas
   useEffect(() => {
     if (!user) return
 
     window.history.replaceState({ vista: vistaActual }, '')
 
     const manejarRetroceso = (event) => {
-      if (event.state?.vista) {
-        setVistaActual(event.state.vista)
-        setMenuAbierto(false)
+      if (event.state && 'vista' in event.state) {
+        const destino = event.state.vista
+        if (!destino || tienePermisoModulo(user.rol, destino)) {
+          setVistaActual(destino)
+        } else {
+          setVistaActual(null)
+        }
       }
     }
 
     window.addEventListener('popstate', manejarRetroceso)
     return () => window.removeEventListener('popstate', manejarRetroceso)
-  }, [user])
+  }, [user, vistaActual])
 
-  // 5. Efecto: Verifica stock crítico una vez por sesión al iniciar
   useEffect(() => {
     if (!user) return
+    if (!tienePermisoModulo(user.rol, 'Inventario')) return
     if (sessionStorage.getItem('alertaStockVista') === 'true') return
 
     const verificarStockCritico = async () => {
@@ -76,161 +141,95 @@ function App() {
     verificarStockCritico()
   }, [user])
 
-  // 6. Función para cerrar sesión y limpiar LocalStorage / SessionStorage
   const handleLogout = () => {
     localStorage.removeItem('token')
     localStorage.removeItem('user')
     localStorage.removeItem('vistaAutoAdmin')
     sessionStorage.removeItem('alertaStockVista')
     setMostrarAlertaStock(false)
-    setVistaActual('Panel principal')
-    setMenuAbierto(false)
+    setVistaActual(null)
     setUser(null)
   }
 
   const seleccionarVista = (nombre) => {
+    if (!nombre) {
+      if (vistaActual !== null) {
+        window.history.pushState({ vista: null }, '')
+        setVistaActual(null)
+      }
+      return
+    }
+
+    if (!tienePermisoModulo(user?.rol, nombre)) {
+      return
+    }
+
     if (nombre !== vistaActual) {
       window.history.pushState({ vista: nombre }, '')
       setVistaActual(nombre)
     }
-    setMenuAbierto(false)
   }
 
-  // Si no hay sesión activa, mostrar únicamente la pantalla de Login
   if (!user) {
-    return <Login onLoginSuccess={setUser} />
+    return (
+      <Login
+        onLoginSuccess={(usuarioLogueado) => {
+          setVistaActual(null)
+          setUser(usuarioLogueado)
+        }}
+      />
+    )
   }
 
-  // Vinculamos cada vista con su ícono profesional de Lucide
-  const menuItems = [
-    { nombre: 'Panel principal', icono: <LayoutDashboard size={20} /> },
-    { nombre: 'Clientes', icono: <Users size={20} /> },
-    { nombre: 'Vehículos', icono: <Car size={20} /> },
-    { nombre: 'Órdenes de trabajo', icono: <Wrench size={20} /> },
-    { nombre: 'Inventario', icono: <Package size={20} /> },
-    { nombre: 'Cotizaciones', icono: <FileText size={20} /> },
-    { nombre: 'Consulta por patente', icono: <Search size={20} /> }
-  ]
+  if (!vistaActual) {
+    return (
+      <>
+        <MenuInicio
+          user={user}
+          onSeleccionarModulo={seleccionarVista}
+          onCerrarSesion={handleLogout}
+        />
+        <ChatbotAdministrativo user={user} />
+      </>
+    )
+  }
 
   return (
-    <div className="app-layout">
-      
-      {/* Barra superior solo visible en celular */}
-      <header className="mobile-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <button
-            onClick={() => setMenuAbierto(true)}
-            aria-label="Abrir menú"
-            style={{ background: 'transparent', border: 'none', color: 'white', cursor: 'pointer', display: 'flex', padding: '4px' }}
-          >
-            <Menu size={24} />
-          </button>
-          <span style={{ fontWeight: '600', fontSize: '16px' }}>{vistaActual}</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <div style={{ backgroundColor: '#2563eb', padding: '5px', borderRadius: '6px', display: 'flex' }}>
-            <Wrench size={16} color="white" />
-          </div>
-          <span style={{ fontWeight: '700', fontSize: '15px' }}>AutoAdmin</span>
-        </div>
-      </header>
+    <div style={{ display: 'flex', minHeight: '100vh', width: '100%' }}>
+      {/* Menú lateral dinámico según el módulo */}
+      <MenuLateralModulo
+        modulo={vistaActual}
+        opcionActiva={opcionLateralActiva}
+        onSeleccionarOpcion={setOpcionLateralActiva}
+        onVolverInicio={() => seleccionarVista(null)}
+      />
 
-      {/* Fondo oscuro al abrir el menú en celular */}
-      {menuAbierto && (
-        <div className="sidebar-overlay" onClick={() => setMenuAbierto(false)} />
-      )}
-
-      {/* Menú Lateral */}
-      <aside className={`sidebar ${menuAbierto ? 'open' : ''}`}>
-        
-        {/* Branding AutoAdmin */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '40px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div style={{ backgroundColor: '#2563eb', padding: '8px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Wrench size={24} color="white" />
-            </div>
-            <div>
-              <h2 style={{ margin: 0, fontSize: '22px', fontWeight: 'bold', letterSpacing: '-0.5px' }}>AutoAdmin</h2>
-              <span style={{ fontSize: '12px', color: '#94a3b8' }}>Gestión de Taller</span>
-            </div>
-          </div>
-
-          <button
-            className="sidebar-close-btn"
-            onClick={() => setMenuAbierto(false)}
-            aria-label="Cerrar menú"
-          >
-            <X size={22} />
-          </button>
-        </div>
-
-        {/* Lista de Navegación */}
-        <ul style={{ listStyle: 'none', padding: 0, margin: 0, flex: 1, display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
-          
-          {menuItems.map((item) => (
-            <li key={item.nombre} style={{ marginBottom: '8px' }}>
-              <button 
-                onClick={() => seleccionarVista(item.nombre)}
-                style={{ 
-                  width: '100%', 
-                  padding: '12px 16px', 
-                  display: 'flex', 
-                  alignItems: 'center', 
-                  gap: '12px',
-                  backgroundColor: vistaActual === item.nombre ? 'var(--hover-sidebar)' : 'transparent',
-                  color: vistaActual === item.nombre ? '#ffffff' : '#94a3b8',
-                  border: 'none', 
-                  borderRadius: '8px', 
-                  cursor: 'pointer',
-                  fontSize: '15px', 
-                  fontWeight: vistaActual === item.nombre ? '500' : '400',
-                  transition: 'all 0.2s ease'
-                }}
-              >
-                {item.icono}
-                <span>{item.nombre}</span>
-              </button>
-            </li>
-          ))}
-
-          {/* Separador visual antes del usuario y cerrar sesión */}
-          <div style={{ height: '1px', backgroundColor: '#334155', margin: '20px 0', marginTop: 'auto' }}></div>
-
-          {/* Info del usuario logueado */}
-          <li style={{ padding: '0 16px 12px', fontSize: '13px', color: '#94a3b8' }}>
-            <div style={{ color: '#f8fafc', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {user.email}
-            </div>
-            <div>{user.rol}</div>
-          </li>
-
-          {/* Botón Cerrar sesión */}
-          <li>
-            <button 
-              onClick={handleLogout}
-              style={{ 
-                width: '100%', padding: '12px 16px', display: 'flex', alignItems: 'center', gap: '12px',
-                backgroundColor: 'transparent', color: '#ef4444', border: 'none', borderRadius: '8px', 
-                cursor: 'pointer', fontSize: '15px', fontWeight: '500' 
-              }}
-            >
-              <LogOut size={20} />
-              <span>Cerrar sesión</span>
-            </button>
-          </li>
-        </ul>
-      </aside>
-
-      {/* Área principal */}
-      <main className="main-content">
-        {vistaActual === 'Panel principal' && <Dashboard setVistaActual={seleccionarVista} />}
-        {vistaActual === 'Clientes' && <Clientes />}
-        {vistaActual === 'Vehículos' && <Vehiculos />}
-        {vistaActual === 'Órdenes de trabajo' && <OrdenesTrabajo />}
-        {vistaActual === 'Cotizaciones' && <Cotizaciones />}
-        {vistaActual === 'Consulta por patente' && <ConsultaPatente />}
-        {vistaActual === 'Inventario' && <Inventario />}
+      {/* Contenido del módulo */}
+      <main className="main-content" style={{ flex: 1, minWidth: 0 }}>
+        {vistaActual === 'Panel principal' && (
+          <Dashboard setVistaActual={seleccionarVista} seccionActiva={opcionLateralActiva} />
+        )}
+        {vistaActual === 'Clientes' && <Clientes seccionActiva={opcionLateralActiva} />}
+        {vistaActual === 'Vehículos' && <Vehiculos seccionActiva={opcionLateralActiva} />}
+        {vistaActual === 'Órdenes de trabajo' && (
+          <OrdenesTrabajo seccionActiva={opcionLateralActiva} />
+        )}
+        {vistaActual === 'Cotizaciones' && (
+          <Cotizaciones seccionActiva={opcionLateralActiva} />
+        )}
+        {vistaActual === 'Consulta por patente' && (
+          <ConsultaPatente
+            seccionActiva={opcionLateralActiva}
+            onCambiarSeccion={setOpcionLateralActiva}
+          />
+        )}
+        {vistaActual === 'Inventario' && <Inventario seccionActiva={opcionLateralActiva} />}
+        {vistaActual === 'Gestión de Personal' && (
+          <Trabajadores seccionActiva={opcionLateralActiva} />
+        )}
       </main>
+
+      <ChatbotAdministrativo user={user} />
 
       {/* Notificación Flotante (Toast) de Stock Crítico */}
       {mostrarAlertaStock && (

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import VehiculoSelect from './VehiculoSelect'
 
 function SelectorCliente({ clientes, value, onChange, placeholder = 'Seleccione un cliente...', compacto = false }) {
   const [abierto, setAbierto] = useState(false)
@@ -143,12 +144,17 @@ function SelectorCliente({ clientes, value, onChange, placeholder = 'Seleccione 
   )
 }
 
-export default function Vehiculos() {
+export default function Vehiculos({ seccionActiva = 'registro' }) {
   const [vehiculos, setVehiculos] = useState([])
   const [clientes, setClientes] = useState([])
   const [ordenes, setOrdenes] = useState([])
   const [cargando, setCargando] = useState(true)
   const [vehiculoDetalle, setVehiculoDetalle] = useState(null)
+
+  // Estados para la sección "Historial de reparaciones"
+  const [vehiculoHistorialId, setVehiculoHistorialId] = useState('')
+  const [busquedaHistorial, setBusquedaHistorial] = useState('')
+  const [filtroEstadoHistorial, setFiltroEstadoHistorial] = useState('Todos')
 
   const [formulario, setFormulario] = useState({
     patente: '', marca: '', modelo: '', anio: '', id_cliente: ''
@@ -260,7 +266,6 @@ export default function Vehiculos() {
     }
   }
 
-  // Lógica de filtrado y paginación
   const vehiculosFiltrados = vehiculos.filter(vehiculo =>
     vehiculo.patente.toLowerCase().includes(busquedaPatente.toLowerCase())
   )
@@ -285,6 +290,12 @@ export default function Vehiculos() {
   const formatearDinero = (monto) =>
     new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(Number(monto) || 0)
 
+  const formatearFecha = (fecha) => {
+    if (!fecha) return 'Sin fecha'
+    const d = new Date(fecha)
+    return Number.isNaN(d.getTime()) ? String(fecha) : d.toLocaleDateString('es-CL')
+  }
+
   const obtenerColorEstado = (estado) => {
     switch (estado) {
       case 'Pendiente': return { bg: '#fee2e2', text: '#b91c1c' }
@@ -305,6 +316,238 @@ export default function Vehiculos() {
     ...inputStyle, padding: '4px 8px', marginTop: '0', border: '1px solid #2563eb'
   }
 
+  // --- VISTA: HISTORIAL DE REPARACIONES ---
+  if (seccionActiva === 'historial') {
+    const vehiculoSeleccionado = vehiculos.find(
+      v => String(v.id_vehiculo) === String(vehiculoHistorialId)
+    )
+
+    const duenoHistorial = vehiculoSeleccionado
+      ? clientes.find(c => String(c.id_cliente) === String(vehiculoSeleccionado.id_cliente))
+      : null
+
+    const ordenesBase = vehiculoSeleccionado
+      ? ordenes.filter(o =>
+          String(o.id_vehiculo) === String(vehiculoSeleccionado.id_vehiculo) ||
+          (o.patente && o.patente.toLowerCase() === vehiculoSeleccionado.patente.toLowerCase())
+        )
+      : ordenes
+
+    const ordenesFiltradasHistorial = ordenesBase.filter(ot => {
+      const coincideEstado =
+        filtroEstadoHistorial === 'Todos' || ot.estado === filtroEstadoHistorial
+
+      const textoBusqueda = busquedaHistorial.toLowerCase().trim()
+      const coincideTexto =
+        !textoBusqueda ||
+        (ot.patente || '').toLowerCase().includes(textoBusqueda) ||
+        (ot.nombre_cliente || '').toLowerCase().includes(textoBusqueda) ||
+        (ot.descripcion_falla || '').toLowerCase().includes(textoBusqueda) ||
+        (ot.nombre_mecanico || '').toLowerCase().includes(textoBusqueda) ||
+        String(ot.id_orden || '').includes(textoBusqueda)
+
+      return coincideEstado && coincideTexto
+    })
+
+    const totalInvertido = ordenesFiltradasHistorial.reduce(
+      (acc, ot) => acc + (Number(ot.total_estimado) || 0),
+      0
+    )
+
+    return (
+      <>
+        <p style={{ color: 'var(--text-muted)', margin: '0 0 32px 0' }}>
+          Consulta de intervenciones, fallas y costos por vehículo
+        </p>
+
+        {/* Filtros de búsqueda */}
+        <div style={{ backgroundColor: 'var(--bg-card)', padding: '24px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid var(--border-color)', marginBottom: '24px' }}>
+          <h3 style={{ margin: '0 0 20px 0', fontSize: '18px', color: 'var(--text-main)' }}>
+            Filtrar Historial de Reparaciones
+          </h3>
+
+          <div className="grid-3">
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label style={{ fontSize: '14px', fontWeight: '500', color: 'var(--text-main)' }}>
+                  Vehículo (Patente)
+                </label>
+                {vehiculoHistorialId && (
+                  <button
+                    type="button"
+                    onClick={() => setVehiculoHistorialId('')}
+                    style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '12px', fontWeight: '600', cursor: 'pointer', padding: 0 }}
+                  >
+                    Todos ({vehiculos.length})
+                  </button>
+                )}
+              </div>
+              <VehiculoSelect
+                name="vehiculo_historial"
+                vehiculos={vehiculos}
+                value={vehiculoHistorialId}
+                onChange={(e) => setVehiculoHistorialId(e.target.value)}
+                style={inputStyle}
+                placeholder={`Escribir patente o buscar (${vehiculos.length} vehículos)...`}
+                formato={(v) => `${v.patente} — ${v.marca} ${v.modelo} (${v.nombre_cliente || 'Sin dueño'})`}
+              />
+            </div>
+
+            <div>
+              <label style={{ fontSize: '14px', fontWeight: '500', color: 'var(--text-main)' }}>
+                Estado de Orden
+              </label>
+              <select
+                value={filtroEstadoHistorial}
+                onChange={(e) => setFiltroEstadoHistorial(e.target.value)}
+                style={inputStyle}
+              >
+                <option value="Todos">Todos los estados</option>
+                <option value="Pendiente">Pendiente</option>
+                <option value="En Proceso">En Proceso</option>
+                <option value="Terminado">Terminado</option>
+              </select>
+            </div>
+
+            <div>
+              <label style={{ fontSize: '14px', fontWeight: '500', color: 'var(--text-main)' }}>
+                Buscar falla, mecánico o N° OT
+              </label>
+              <input
+                type="text"
+                value={busquedaHistorial}
+                onChange={(e) => setBusquedaHistorial(e.target.value)}
+                placeholder="Ej: frenos, #12, Juan..."
+                style={inputStyle}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Ficha del vehículo cuando hay uno seleccionado */}
+        {vehiculoSeleccionado && (
+          <div style={{ backgroundColor: 'var(--bg-card)', padding: '20px 24px', borderRadius: '12px', border: '1px solid var(--border-color)', marginBottom: '24px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
+              <div>
+                <span style={{ fontSize: '20px', fontWeight: '700', color: '#2563eb' }}>
+                  {vehiculoSeleccionado.patente}
+                </span>
+                <span style={{ marginLeft: '10px', fontSize: '15px', fontWeight: '600', color: 'var(--text-main)' }}>
+                  {vehiculoSeleccionado.marca} {vehiculoSeleccionado.modelo} · Año {vehiculoSeleccionado.anio}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVehiculoHistorialId('')}
+                style={{ backgroundColor: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-muted)', padding: '6px 12px', borderRadius: '6px', fontSize: '12px', fontWeight: '600', cursor: 'pointer' }}
+              >
+                Ver todos los vehículos
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', fontSize: '14px' }}>
+              <div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase' }}>Propietario</div>
+                <div style={{ color: 'var(--text-main)', marginTop: '2px' }}>{duenoHistorial?.nombre || vehiculoSeleccionado.nombre_cliente || 'No asignado'}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase' }}>RUT</div>
+                <div style={{ color: 'var(--text-main)', marginTop: '2px' }}>{duenoHistorial?.rut || 'No registrado'}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase' }}>Teléfono</div>
+                <div style={{ color: 'var(--text-main)', marginTop: '2px' }}>{duenoHistorial?.telefono || 'No registrado'}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase' }}>Total acumulado</div>
+                <div style={{ color: '#2563eb', fontWeight: '700', marginTop: '2px' }}>{formatearDinero(totalInvertido)}</div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tabla de reparaciones */}
+        <div style={{ backgroundColor: 'var(--bg-card)', padding: '24px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid var(--border-color)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+            <h3 style={{ margin: 0, fontSize: '18px', color: 'var(--text-main)' }}>
+              {vehiculoSeleccionado
+                ? `Reparaciones de ${vehiculoSeleccionado.patente}`
+                : 'Historial General de Reparaciones'}
+            </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '13px' }}>
+              <span style={{ backgroundColor: '#eff6ff', color: '#1d4ed8', padding: '4px 10px', borderRadius: '999px', fontWeight: '600' }}>
+                {ordenesFiltradasHistorial.length} {ordenesFiltradasHistorial.length === 1 ? 'registro' : 'registros'}
+              </span>
+              {!vehiculoSeleccionado && (
+                <span style={{ color: 'var(--text-muted)', fontWeight: '600' }}>
+                  Total: <strong style={{ color: 'var(--text-main)' }}>{formatearDinero(totalInvertido)}</strong>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {cargando ? (
+            <p style={{ color: 'var(--text-muted)' }}>Cargando historial de reparaciones...</p>
+          ) : ordenesFiltradasHistorial.length > 0 ? (
+            <div className="table-responsive">
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                <thead>
+                  <tr style={{ borderBottom: '2px solid var(--border-color)', color: 'var(--text-muted)', fontSize: '14px' }}>
+                    <th style={{ padding: '0 8px 14px 8px', fontWeight: '600' }}>OT</th>
+                    <th style={{ padding: '0 8px 14px 8px', fontWeight: '600' }}>Fecha</th>
+                    <th style={{ padding: '0 8px 14px 8px', fontWeight: '600' }}>Patente / Cliente</th>
+                    <th style={{ padding: '0 8px 14px 8px', fontWeight: '600' }}>Detalle de reparación</th>
+                    <th style={{ padding: '0 8px 14px 8px', fontWeight: '600' }}>Mecánico</th>
+                    <th style={{ padding: '0 8px 14px 8px', fontWeight: '600' }}>Estado</th>
+                    <th style={{ padding: '0 8px 14px 8px', fontWeight: '600' }}>Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ordenesFiltradasHistorial.map((ot) => {
+                    const colores = obtenerColorEstado(ot.estado)
+                    return (
+                      <tr key={ot.id_orden} style={{ borderBottom: '1px solid var(--border-color)', fontSize: '14px' }}>
+                        <td style={{ padding: '14px 8px', fontWeight: '700', color: '#2563eb' }}>
+                          #{ot.id_orden}
+                        </td>
+                        <td style={{ padding: '14px 8px', whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>
+                          {formatearFecha(ot.fecha_ingreso || ot.fecha)}
+                        </td>
+                        <td style={{ padding: '14px 8px' }}>
+                          <div style={{ fontWeight: '600', color: 'var(--text-main)' }}>{ot.patente}</div>
+                          <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{ot.nombre_cliente}</div>
+                        </td>
+                        <td style={{ padding: '14px 8px', color: 'var(--text-main)' }}>
+                          {ot.descripcion_falla}
+                        </td>
+                        <td style={{ padding: '14px 8px', color: 'var(--text-muted)' }}>
+                          {ot.nombre_mecanico || 'Sin asignar'}
+                        </td>
+                        <td style={{ padding: '14px 8px' }}>
+                          <span style={{ backgroundColor: colores.bg, color: colores.text, padding: '4px 10px', borderRadius: '20px', fontSize: '12px', fontWeight: '600', whiteSpace: 'nowrap' }}>
+                            {ot.estado}
+                          </span>
+                        </td>
+                        <td style={{ padding: '14px 8px', fontWeight: '600', whiteSpace: 'nowrap', color: 'var(--text-main)' }}>
+                          {formatearDinero(ot.total_estimado)}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p style={{ margin: 0, fontSize: '14px', color: 'var(--text-muted)', padding: '20px', borderRadius: '8px', border: '1px dashed var(--border-color)', textAlign: 'center' }}>
+              No se encontraron reparaciones con los filtros seleccionados.
+            </p>
+          )}
+        </div>
+      </>
+    )
+  }
+
+  // --- VISTA POR DEFECTO: REGISTRO DE VEHÍCULOS ---
   return (
     <>
       <p style={{ color: 'var(--text-muted)', margin: '0 0 32px 0' }}>Gestión de parque automotriz y asignación de dueños</p>

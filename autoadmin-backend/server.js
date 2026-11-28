@@ -1,35 +1,44 @@
+require('dotenv').config();
+const chatbotRoutes = require('./routes/chatbotRoutes');
 const express = require('express');
 const cors = require('cors');
-const db = require('./db'); // Importamos nuestra conexión a PostgreSQL
+const db = require('./db'); // Conexión a PostgreSQL (Pool de pg)
 const nodemailer = require('nodemailer');
 const path = require('path');
+const cron = require('node-cron');
+const authRoutes = require('./routes/authRoutes');
 const app = express();
 const PORT = process.env.PORT || 3000;
-const authRoutes = require('./routes/authRoutes');
-const cron = require('node-cron');
 
 app.use(cors());
 app.use(express.json());
 app.use('/api/auth', authRoutes);
 
-// 0. Endpoint de salud (prueba de humo del despliegue)
+// ==========================================
+// SALUD Y PRUEBA DE BD
+// ==========================================
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
-// 1. Ruta de prueba para verificar que PostgreSQL responde
 app.get('/api/test-db', async (req, res) => {
   try {
     const result = await db.query('SELECT NOW() AS hora_actual');
-    res.json({ mensaje: '¡Conexión exitosa a PostgreSQL!', hora: result.rows[0].hora_actual });
+    res.json({
+      mensaje: '¡Conexión exitosa a PostgreSQL!',
+      hora: result.rows[0].hora_actual
+    });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Error conectando a la base de datos' });
   }
 });
 
+// ==========================================
+// MECÁNICOS Y GESTIÓN DE PERSONAL
+// ==========================================
 app.get('/api/mecanicos', async (req, res) => {
   try {
     const result = await db.query(
-      'SELECT id_mecanico, nombre FROM mecanico WHERE activo = true ORDER BY nombre ASC'
+      'SELECT id_mecanico, nombre, cargo, activo FROM mecanico WHERE activo = true ORDER BY nombre ASC'
     );
     res.json(result.rows);
   } catch (error) {
@@ -38,10 +47,155 @@ app.get('/api/mecanicos', async (req, res) => {
   }
 });
 
-// ==========================================
-// RUTAS DEL MÓDULO DE INVENTARIO (REPUESTOS)
-// ==========================================
+app.get('/api/trabajadores', async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT
+        id_mecanico AS id_trabajador,
+        nombre,
+        rut,
+        cargo,
+        correo,
+        acceso,
+        CASE WHEN activo THEN 'Activo' ELSE 'Inactivo' END AS estado,
+        activo
+      FROM mecanico
+      ORDER BY id_mecanico DESC
+    `);
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Error obteniendo trabajadores:', error);
+    res.status(500).json({ error: 'Error al obtener trabajadores' });
+  }
+});
 
+app.get('/api/trabajadores/historial', async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT
+        h.id_historial,
+        h.id_mecanico AS id_trabajador,
+        m.nombre AS nombre_trabajador,
+        h.evento,
+        h.detalle,
+        h.fecha_evento
+      FROM historial_mecanico h
+      JOIN mecanico m ON m.id_mecanico = h.id_mecanico
+      ORDER BY h.fecha_evento DESC
+    `);
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Error obteniendo historial de trabajadores:', error);
+    res.status(500).json({ error: 'Error al obtener historial de trabajadores' });
+  }
+});
+
+app.post('/api/trabajadores', async (req, res) => {
+  try {
+    const { nombre, rut, cargo, correo, acceso, estado, activo } = req.body;
+    const estaActivo =
+      typeof activo === 'boolean' ? activo : (estado || 'Activo') !== 'Inactivo';
+
+    const insertRes = await db.query(
+      `INSERT INTO mecanico (nombre, rut, cargo, correo, acceso, activo)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING *`,
+      [
+        nombre,
+        rut || null,
+        cargo || 'Mecánico',
+        correo || null,
+        acceso || 'Mecánico',
+        estaActivo
+      ]
+    );
+
+    const creado = insertRes.rows[0];
+    await db.query(
+      `INSERT INTO historial_mecanico (id_mecanico, evento, detalle)
+       VALUES ($1, $2, $3)`,
+      [
+        creado.id_mecanico,
+        'Registro creado',
+        `Cargo: ${creado.cargo} | Acceso: ${creado.acceso}`
+      ]
+    );
+
+    res.status(201).json({
+      ...creado,
+      id_trabajador: creado.id_mecanico,
+      estado: creado.activo ? 'Activo' : 'Inactivo'
+    });
+  } catch (error) {
+    console.error('Error creando trabajador:', error);
+    if (error.code === '23505') {
+      return res.status(400).json({ error: 'Ya existe un trabajador con ese RUT' });
+    }
+    res.status(500).json({ error: 'Error al registrar trabajador' });
+  }
+});
+
+app.put('/api/trabajadores/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { nombre, rut, cargo, correo, acceso, estado, activo } = req.body;
+    const estaActivo =
+      typeof activo === 'boolean' ? activo : (estado || 'Activo') !== 'Inactivo';
+
+    const updateRes = await db.query(
+      `UPDATE mecanico
+       SET nombre = $1, rut = $2, cargo = $3, correo = $4, acceso = $5, activo = $6
+       WHERE id_mecanico = $7
+       RETURNING *`,
+      [nombre, rut || null, cargo || 'Mecánico', correo || null, acceso || 'Mecánico', estaActivo, id]
+    );
+
+    if (updateRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Trabajador no encontrado' });
+    }
+
+    const actualizado = updateRes.rows[0];
+    await db.query(
+      `INSERT INTO historial_mecanico (id_mecanico, evento, detalle)
+       VALUES ($1, $2, $3)`,
+      [
+        id,
+        'Datos actualizados',
+        `Estado: ${estaActivo ? 'Activo' : 'Inactivo'} | Cargo: ${actualizado.cargo}`
+      ]
+    );
+
+    res.json({
+      ...actualizado,
+      id_trabajador: actualizado.id_mecanico,
+      estado: actualizado.activo ? 'Activo' : 'Inactivo'
+    });
+  } catch (error) {
+    console.error('Error actualizando trabajador:', error);
+    res.status(500).json({ error: 'Error al actualizar trabajador' });
+  }
+});
+
+app.delete('/api/trabajadores/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const delRes = await db.query(
+      'DELETE FROM mecanico WHERE id_mecanico = $1 RETURNING id_mecanico',
+      [id]
+    );
+    if (delRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Trabajador no encontrado' });
+    }
+    res.json({ mensaje: 'Trabajador eliminado correctamente' });
+  } catch (error) {
+    console.error('Error eliminando trabajador:', error);
+    res.status(500).json({ error: 'Error al eliminar trabajador' });
+  }
+});
+
+// ==========================================
+// INVENTARIO (REPUESTOS)
+// ==========================================
 app.get('/api/inventario', async (req, res) => {
   try {
     const result = await db.query(`
@@ -50,19 +204,20 @@ app.get('/api/inventario', async (req, res) => {
                stock_actual ASC,
                id_repuesto ASC
     `);
-    
-    const inventario = result.rows.map(item => {
+
+    const inventario = result.rows.map((item) => {
       const stock = parseFloat(item.stock_actual);
       const min = parseFloat(item.stock_minimo);
       const esCritico = stock <= min;
-      
+
       return {
+        id_repuesto: item.id_repuesto,
         sku: item.codigo,
         nombre: item.nombre,
-        cat: 'N/A', // Omitido del nuevo diagrama lógico
+        cat: 'N/A',
         ubi: item.ubicacion || 'Sin ubicación',
-        stock: stock,
-        min: min,
+        stock,
+        min,
         estado: esCritico ? 'CRÍTICO' : 'OK',
         bg: esCritico ? '#fee2e2' : '#dcfce3',
         text: esCritico ? '#b91c1c' : '#15803d'
@@ -78,15 +233,23 @@ app.get('/api/inventario', async (req, res) => {
 
 app.post('/api/inventario', async (req, res) => {
   try {
-    const { sku, nombre, stock, min, ubi, ubicacion } = req.body;
-    const query = `
-      INSERT INTO repuesto (codigo, nombre, stock_actual, stock_minimo, ubicacion) 
-      VALUES ($1, $2, $3, $4, $5)
-    `;
-    await db.query(query, [sku, nombre, stock, min, ubi || ubicacion || 'Bodega General']);
-    res.status(201).json({ mensaje: 'Repuesto guardado exitosamente' });
+    const { sku, nombre, stock, stock_actual, min, stock_minimo, ubi, ubicacion } = req.body;
+    const stockVal = stock ?? stock_actual ?? 0;
+    const minVal = min ?? stock_minimo ?? 0;
+    const ubiVal = ubi || ubicacion || 'Bodega General';
+
+    const result = await db.query(
+      `INSERT INTO repuesto (codigo, nombre, stock_actual, stock_minimo, ubicacion)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING *`,
+      [sku, nombre, stockVal, minVal, ubiVal]
+    );
+    res.status(201).json({ mensaje: 'Repuesto guardado exitosamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error al guardar el repuesto:', error);
+    if (error.code === '23505') {
+      return res.status(400).json({ error: 'Ya existe un repuesto con ese SKU/código' });
+    }
     res.status(500).json({ error: 'Error interno guardando en la BD' });
   }
 });
@@ -94,14 +257,23 @@ app.post('/api/inventario', async (req, res) => {
 app.put('/api/inventario/:sku', async (req, res) => {
   try {
     const { sku } = req.params;
-    const { nombre, stock_actual, stock_minimo, ubicacion, ubi } = req.body;
-    const query = `
-      UPDATE repuesto 
-      SET nombre = $1, stock_actual = $2, stock_minimo = $3, ubicacion = $4 
-      WHERE codigo = $5
-    `;
-    await db.query(query, [nombre, stock_actual, stock_minimo, ubicacion || ubi || 'Bodega General', sku]);
-    res.json({ mensaje: 'Repuesto actualizado correctamente' });
+    const { nombre, stock, stock_actual, min, stock_minimo, ubicacion, ubi } = req.body;
+    const stockVal = stock_actual ?? stock ?? 0;
+    const minVal = stock_minimo ?? min ?? 0;
+    const ubiVal = ubicacion || ubi || 'Bodega General';
+
+    const result = await db.query(
+      `UPDATE repuesto
+       SET nombre = $1, stock_actual = $2, stock_minimo = $3, ubicacion = $4
+       WHERE codigo = $5
+       RETURNING *`,
+      [nombre, stockVal, minVal, ubiVal, sku]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Repuesto no encontrado' });
+    }
+    res.json({ mensaje: 'Repuesto actualizado correctamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error actualizando:', error);
     res.status(500).json({ error: 'Error interno actualizando la BD' });
@@ -111,7 +283,10 @@ app.put('/api/inventario/:sku', async (req, res) => {
 app.delete('/api/inventario/:sku', async (req, res) => {
   try {
     const { sku } = req.params;
-    await db.query('DELETE FROM repuesto WHERE codigo = $1', [sku]);
+    const result = await db.query('DELETE FROM repuesto WHERE codigo = $1 RETURNING id_repuesto', [sku]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Repuesto no encontrado' });
+    }
     res.json({ mensaje: 'Repuesto eliminado' });
   } catch (error) {
     console.error('Error eliminando:', error);
@@ -119,14 +294,128 @@ app.delete('/api/inventario/:sku', async (req, res) => {
   }
 });
 
-// ==========================================
-// RUTAS DEL MÓDULO DE CLIENTES
-// ==========================================
+app.patch('/api/inventario/:sku/stock', async (req, res) => {
+  try {
+    const { sku } = req.params;
+    const { delta, cantidad, tipo } = req.body;
 
+    // delta puede ser +1, -1, o un número positivo/negativo; si mandan cantidad y tipo, lo calcula
+    let cambio = Number(delta);
+    if (Number.isNaN(cambio)) {
+      const cant = Math.abs(Number(cantidad) || 1);
+      cambio = tipo === 'Salida' ? -cant : cant;
+    }
+
+    if (!Number.isFinite(cambio) || cambio === 0) {
+      return res.status(400).json({ error: 'Debe indicar un cambio de stock válido' });
+    }
+
+    const actualRes = await db.query(
+      'SELECT id_repuesto, codigo, nombre, stock_actual, stock_minimo, ubicacion FROM repuesto WHERE codigo = $1',
+      [sku]
+    );
+
+    if (actualRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Repuesto no encontrado' });
+    }
+
+    const rep = actualRes.rows[0];
+    const nuevoStock = Number(rep.stock_actual) + cambio;
+
+    if (nuevoStock < 0) {
+      return res.status(400).json({ error: 'El stock no puede quedar menor a 0' });
+    }
+
+    const updateRes = await db.query(
+      `UPDATE repuesto
+       SET stock_actual = $1
+       WHERE codigo = $2
+       RETURNING *`,
+      [nuevoStock, sku]
+    );
+
+    await db.query(
+  ` INSERT INTO movimiento_inventario (id_repuesto, tipo, cantidad, anterior, nuevo, motivo)
+    VALUES ($1, $2, $3, $4, $5, $6)`,
+    [
+      rep.id_repuesto,
+      cambio > 0 ? 'Entrada' : 'Salida',
+      Math.abs(cambio),
+      Number(rep.stock_actual),
+      nuevoStock,
+      cambio > 0 ? 'Ingreso / reposición' : 'Salida / descuento'
+      ]
+        );
+
+    if (nuevoStock <= Number(rep.stock_minimo)) {
+      await db.query(
+        `INSERT INTO alerta_stock (id_repuesto, estado)
+         VALUES ($1, 'Activa')`,
+        [rep.id_repuesto]
+      );
+    }
+
+    const item = updateRes.rows[0];
+    const esCritico = Number(item.stock_actual) <= Number(item.stock_minimo);
+
+    res.json({
+      mensaje: 'Stock actualizado en base de datos',
+      item: {
+        id_repuesto: item.id_repuesto,
+        sku: item.codigo,
+        nombre: item.nombre,
+        cat: 'N/A',
+        ubi: item.ubicacion || 'Sin ubicación',
+        stock: Number(item.stock_actual),
+        min: Number(item.stock_minimo),
+        estado: esCritico ? 'CRÍTICO' : 'OK',
+        bg: esCritico ? '#fee2e2' : '#dcfce3',
+        text: esCritico ? '#b91c1c' : '#15803d'
+      }
+    });
+  } catch (error) {
+    console.error('Error ajustando stock:', error);
+    res.status(500).json({ error: 'Error interno al actualizar el stock' });
+  }
+});
+
+app.get('/api/inventario/movimientos', async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT
+        m.id_movimiento,
+        m.fecha,
+        r.codigo AS sku,
+        r.nombre AS repuesto,
+        m.tipo,
+        m.cantidad,
+        m.anterior,
+        m.nuevo,
+        COALESCE(m.motivo, CASE WHEN m.id_ot IS NOT NULL THEN 'OT #' || m.id_ot ELSE 'Ajuste de stock' END) AS motivo,
+        COALESCE(u.email, 'Sistema') AS responsable
+      FROM movimiento_inventario m
+      INNER JOIN repuesto r ON m.id_repuesto = r.id_repuesto
+      LEFT JOIN usuario u ON m.id_usuario = u.id_usuario
+      ORDER BY m.fecha DESC, m.id_movimiento DESC
+    `);
+
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Error obteniendo movimientos de inventario:', error);
+    res.status(500).json({ error: 'Error interno al cargar movimientos' });
+  }
+});
+
+// ==========================================
+// CLIENTES
+// ==========================================
 app.get('/api/clientes', async (req, res) => {
   try {
-    const query = 'SELECT id_cliente, rut, nombre_razon_social as nombre, telefono, email, direccion FROM cliente ORDER BY id_cliente DESC';
-    const result = await db.query(query);
+    const result = await db.query(`
+      SELECT id_cliente, tipo_cliente, rut, nombre_razon_social AS nombre, telefono, email, direccion
+      FROM cliente
+      ORDER BY id_cliente DESC
+    `);
     res.json(result.rows);
   } catch (error) {
     console.error('Error obteniendo clientes:', error);
@@ -136,12 +425,21 @@ app.get('/api/clientes', async (req, res) => {
 
 app.post('/api/clientes', async (req, res) => {
   try {
-    const { rut, nombre, telefono, email, direccion } = req.body;
-    const query = 'INSERT INTO cliente (tipo_cliente, nombre_razon_social, rut, telefono, email, direccion) VALUES ($1, $2, $3, $4, $5, $6)';
-    await db.query(query, ['Persona', nombre, rut, telefono, email, direccion]);
-    res.status(201).json({ mensaje: 'Cliente guardado exitosamente' });
+    const { tipo_cliente, rut, nombre, nombre_razon_social, telefono, email, direccion } = req.body;
+    const nombreFinal = nombre || nombre_razon_social;
+
+    const result = await db.query(
+      `INSERT INTO cliente (tipo_cliente, nombre_razon_social, rut, telefono, email, direccion)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING *`,
+      [tipo_cliente || 'Persona', nombreFinal, rut, telefono || null, email || null, direccion || null]
+    );
+    res.status(201).json({ mensaje: 'Cliente guardado exitosamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error guardando cliente:', error);
+    if (error.code === '23505') {
+      return res.status(400).json({ error: 'Ya existe un cliente con ese RUT' });
+    }
     res.status(500).json({ error: 'Error interno al guardar en BD' });
   }
 });
@@ -149,30 +447,51 @@ app.post('/api/clientes', async (req, res) => {
 app.put('/api/clientes/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { rut, nombre, telefono, email, direccion } = req.body;
-    const query = 'UPDATE cliente SET nombre_razon_social = $1, rut = $2, telefono = $3, email = $4, direccion = $5 WHERE id_cliente = $6';
-    await db.query(query, [nombre, rut, telefono, email, direccion, id]);
-    res.json({ mensaje: 'Cliente actualizado correctamente' });
+    const { rut, nombre, nombre_razon_social, telefono, email, direccion } = req.body;
+    const nombreFinal = nombre || nombre_razon_social;
+
+    const result = await db.query(
+      `UPDATE cliente
+       SET nombre_razon_social = $1, rut = $2, telefono = $3, email = $4, direccion = $5
+       WHERE id_cliente = $6
+       RETURNING *`,
+      [nombreFinal, rut, telefono || null, email || null, direccion || null, id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Cliente no encontrado' });
+    }
+    res.json({ mensaje: 'Cliente actualizado correctamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error actualizando cliente:', error);
     res.status(500).json({ error: 'Error interno al actualizar BD' });
   }
 });
 
+app.delete('/api/clientes/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await db.query('DELETE FROM cliente WHERE id_cliente = $1 RETURNING id_cliente', [id]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Cliente no encontrado' });
+    }
+    res.json({ mensaje: 'Cliente eliminado correctamente' });
+  } catch (error) {
+    console.error('Error eliminando cliente:', error);
+    res.status(500).json({ error: 'Error interno al eliminar cliente' });
+  }
+});
 
 // ==========================================
-// RUTAS DEL MÓDULO DE VEHÍCULOS
+// VEHÍCULOS
 // ==========================================
-
 app.get('/api/vehiculos', async (req, res) => {
   try {
-    const query = `
-      SELECT v.*, c.nombre_razon_social as nombre_cliente 
-      FROM vehiculo v 
-      LEFT JOIN cliente c ON v.id_cliente = c.id_cliente 
+    const result = await db.query(`
+      SELECT v.*, c.nombre_razon_social AS nombre_cliente
+      FROM vehiculo v
+      LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
       ORDER BY v.id_vehiculo DESC
-    `;
-    const result = await db.query(query);
+    `);
     res.json(result.rows);
   } catch (error) {
     console.error('Error obteniendo vehículos:', error);
@@ -180,45 +499,118 @@ app.get('/api/vehiculos', async (req, res) => {
   }
 });
 
-app.get('/api/vehiculos/:patente', async (req, res) => {
+app.get('/api/patente/:patente', async (req, res) => {
   try {
-    const { patente } = req.params;
-    
-    const query = `
-      SELECT 
-        v.*, 
-        c.nombre_razon_social as nombre_cliente,
-        ot.diagnostico,
-        ot.fecha_ingreso,
-        ot.estado
-      FROM vehiculo v 
-      LEFT JOIN cliente c ON v.id_cliente = c.id_cliente 
-      LEFT JOIN orden_trabajo ot ON v.id_vehiculo = ot.id_vehiculo
-      WHERE v.patente = $1
-      ORDER BY ot.fecha_ingreso DESC
-      LIMIT 1
-    `;
-    const result = await db.query(query, [patente]);
+    const limpia = String(req.params.patente || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .trim();
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Vehículo no encontrado' });
+    if (!limpia) {
+      return res.status(400).json({ error: 'Debe ingresar una patente válida' });
     }
 
-    res.json(result.rows[0]); 
-    
+    const vehiculoRes = await db.query(
+      `SELECT
+         v.id_vehiculo,
+         v.patente,
+         v.marca,
+         v.modelo,
+         v.anio,
+         v.id_cliente,
+         c.tipo_cliente,
+         c.nombre_razon_social AS cliente_nombre,
+         c.rut AS cliente_rut,
+         c.telefono AS cliente_telefono,
+         c.email AS cliente_email,
+         c.direccion AS cliente_direccion
+       FROM vehiculo v
+       LEFT JOIN cliente c ON c.id_cliente = v.id_cliente
+       WHERE UPPER(REGEXP_REPLACE(v.patente, '[^A-Za-z0-9]', '', 'g')) = $1
+       LIMIT 1`,
+      [limpia]
+    );
+
+    if (vehiculoRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Vehículo no encontrado para esa patente' });
+    }
+
+    const veh = vehiculoRes.rows[0];
+
+    const ordenesRes = await db.query(
+      `SELECT
+         ot.id_ot,
+         ot.fecha_ingreso,
+         ot.fecha_cierre,
+         ot.fecha_entrega,
+         ot.estado,
+         ot.diagnostico,
+         ot.plazo_responsabilidad,
+         ot.total_estimado,
+         m.nombre AS mecanico_nombre
+       FROM orden_trabajo ot
+       LEFT JOIN mecanico m ON m.id_mecanico = ot.id_mecanico
+       WHERE ot.id_vehiculo = $1
+       ORDER BY ot.id_ot DESC`,
+      [veh.id_vehiculo]
+    );
+
+    const cotizacionesRes = await db.query(
+      `SELECT
+         id_cotizacion,
+         fecha_emision,
+         detalle,
+         total,
+         estado
+       FROM cotizacion
+       WHERE id_vehiculo = $1
+       ORDER BY id_cotizacion DESC`,
+      [veh.id_vehiculo]
+    );
+
+    res.json({
+      vehiculo: {
+        id_vehiculo: veh.id_vehiculo,
+        patente: veh.patente,
+        marca: veh.marca,
+        modelo: veh.modelo,
+        anio: veh.anio
+      },
+      cliente: veh.id_cliente
+        ? {
+            id_cliente: veh.id_cliente,
+            tipo_cliente: veh.tipo_cliente,
+            nombre: veh.cliente_nombre,
+            rut: veh.cliente_rut,
+            telefono: veh.cliente_telefono,
+            email: veh.cliente_email,
+            direccion: veh.cliente_direccion
+          }
+        : null,
+      ordenes: ordenesRes.rows,
+      cotizaciones: cotizacionesRes.rows
+    });
   } catch (error) {
     console.error('Error buscando patente:', error);
-    res.status(500).json({ error: 'Error interno al buscar el vehículo' });
+    res.status(500).json({ error: 'Error interno al consultar la patente' });
   }
 });
 
 app.post('/api/vehiculos', async (req, res) => {
   try {
     const { patente, marca, modelo, anio, id_cliente } = req.body;
-    const query = 'INSERT INTO vehiculo (patente, marca, modelo, anio, id_cliente) VALUES ($1, $2, $3, $4, $5)';
-    await db.query(query, [patente, marca, modelo, anio, id_cliente]);
-    res.status(201).json({ mensaje: 'Vehículo guardado exitosamente' });
+    const result = await db.query(
+      `INSERT INTO vehiculo (patente, marca, modelo, anio, id_cliente)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING *`,
+      [patente.toUpperCase(), marca, modelo, anio || null, id_cliente || null]
+    );
+    res.status(201).json({ mensaje: 'Vehículo guardado exitosamente', data: result.rows[0] });
   } catch (error) {
+    console.error('Error guardando vehículo:', error);
+    if (error.code === '23505') {
+      return res.status(400).json({ error: 'Ya existe un vehículo con esa patente' });
+    }
     res.status(500).json({ error: 'Error al guardar en BD' });
   }
 });
@@ -227,31 +619,63 @@ app.put('/api/vehiculos/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { patente, marca, modelo, anio, id_cliente } = req.body;
-    const query = 'UPDATE vehiculo SET patente = $1, marca = $2, modelo = $3, anio = $4, id_cliente = $5 WHERE id_vehiculo = $6';
-    await db.query(query, [patente, marca, modelo, anio, id_cliente, id]);
-    res.json({ mensaje: 'Vehículo actualizado correctamente' });
+    const result = await db.query(
+      `UPDATE vehiculo
+       SET patente = $1, marca = $2, modelo = $3, anio = $4, id_cliente = $5
+       WHERE id_vehiculo = $6
+       RETURNING *`,
+      [patente.toUpperCase(), marca, modelo, anio || null, id_cliente || null, id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Vehículo no encontrado' });
+    }
+    res.json({ mensaje: 'Vehículo actualizado correctamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error actualizando vehículo:', error);
     res.status(500).json({ error: 'Error interno al actualizar la BD' });
   }
 });
 
+app.delete('/api/vehiculos/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await db.query('DELETE FROM vehiculo WHERE id_vehiculo = $1 RETURNING id_vehiculo', [id]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Vehículo no encontrado' });
+    }
+    res.json({ mensaje: 'Vehículo eliminado correctamente' });
+  } catch (error) {
+    console.error('Error eliminando vehículo:', error);
+    res.status(500).json({ error: 'Error interno al eliminar vehículo' });
+  }
+});
+
 // ==========================================
-// RUTAS DEL MÓDULO DE ÓRDENES DE TRABAJO
+// ÓRDENES DE TRABAJO
 // ==========================================
 app.get('/api/ordenes', async (req, res) => {
   try {
-    const query = `
-      SELECT o.id_ot as id_orden, o.fecha_ingreso, o.diagnostico as descripcion_falla, o.estado, o.total_estimado,
-             o.id_mecanico, m.nombre as nombre_mecanico,
-             v.patente, c.nombre_razon_social as nombre_cliente
+    const result = await db.query(`
+      SELECT
+        o.id_ot AS id_orden,
+        o.fecha_ingreso,
+        o.fecha_cierre,
+        o.fecha_entrega,
+        o.diagnostico AS descripcion_falla,
+        o.plazo_responsabilidad,
+        o.estado,
+        o.total_estimado,
+        o.id_vehiculo,
+        o.id_mecanico,
+        m.nombre AS nombre_mecanico,
+        v.patente,
+        c.nombre_razon_social AS nombre_cliente
       FROM orden_trabajo o
       JOIN vehiculo v ON o.id_vehiculo = v.id_vehiculo
-      JOIN cliente c ON v.id_cliente = c.id_cliente
+      LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
       LEFT JOIN mecanico m ON o.id_mecanico = m.id_mecanico
       ORDER BY o.id_ot DESC
-    `;
-    const result = await db.query(query);
+    `);
     res.json(result.rows);
   } catch (error) {
     console.error('Error obteniendo órdenes:', error);
@@ -261,13 +685,35 @@ app.get('/api/ordenes', async (req, res) => {
 
 app.post('/api/ordenes', async (req, res) => {
   try {
-    const { id_vehiculo, id_mecanico, descripcion_falla, total_estimado } = req.body;
-    const query = `
-      INSERT INTO orden_trabajo (id_vehiculo, id_mecanico, diagnostico, total_estimado, creado_por)
-      VALUES ($1, $2, $3, $4, 1)
-    `;
-    await db.query(query, [id_vehiculo, id_mecanico || null, descripcion_falla, total_estimado || 0]);
-    res.status(201).json({ mensaje: 'Orden creada exitosamente' });
+    const {
+      id_vehiculo,
+      id_mecanico,
+      creado_por,
+      descripcion_falla,
+      diagnostico,
+      plazo_responsabilidad,
+      total_estimado,
+      estado
+    } = req.body;
+
+    const result = await db.query(
+      `INSERT INTO orden_trabajo (
+         id_vehiculo, id_mecanico, creado_por, diagnostico,
+         plazo_responsabilidad, total_estimado, estado
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING *, id_ot AS id_orden`,
+      [
+        id_vehiculo,
+        id_mecanico || null,
+        creado_por || null,
+        descripcion_falla || diagnostico || '',
+        plazo_responsabilidad || null,
+        total_estimado || 0,
+        estado || 'Pendiente'
+      ]
+    );
+    res.status(201).json({ mensaje: 'Orden creada exitosamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error al guardar orden:', error);
     res.status(500).json({ error: 'Error al guardar orden' });
@@ -277,53 +723,92 @@ app.post('/api/ordenes', async (req, res) => {
 app.put('/api/ordenes/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { descripcion_falla, estado, total_estimado, id_mecanico } = req.body;
-    
-    const query = `
-      UPDATE orden_trabajo 
-      SET diagnostico = $1, estado = $2, total_estimado = $3, id_mecanico = $4
-      WHERE id_ot = $5
-    `;
-    
-    await db.query(query, [descripcion_falla, estado, total_estimado, id_mecanico || null, id]);
-    res.json({ mensaje: 'Orden de trabajo actualizada correctamente' });
+    const {
+      descripcion_falla,
+      diagnostico,
+      estado,
+      total_estimado,
+      id_mecanico,
+      fecha_cierre,
+      fecha_entrega,
+      plazo_responsabilidad
+    } = req.body;
+
+    const result = await db.query(
+      `UPDATE orden_trabajo
+       SET diagnostico = $1,
+           estado = $2,
+           total_estimado = $3,
+           id_mecanico = $4,
+           fecha_cierre = COALESCE($5, fecha_cierre),
+           fecha_entrega = COALESCE($6, fecha_entrega),
+           plazo_responsabilidad = COALESCE($7, plazo_responsabilidad)
+       WHERE id_ot = $8
+       RETURNING *, id_ot AS id_orden`,
+      [
+        descripcion_falla ?? diagnostico ?? '',
+        estado,
+        total_estimado ?? 0,
+        id_mecanico || null,
+        fecha_cierre || null,
+        fecha_entrega || null,
+        plazo_responsabilidad || null,
+        id
+      ]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Orden de trabajo no encontrada' });
+    }
+    res.json({ mensaje: 'Orden de trabajo actualizada correctamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error actualizando orden:', error);
     res.status(500).json({ error: 'Error interno al actualizar la orden' });
   }
 });
 
-// ==========================================
-// RUTA DEL MÓDULO: CONSULTA POR PATENTE
-// ==========================================
+app.delete('/api/ordenes/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await db.query('DELETE FROM orden_trabajo WHERE id_ot = $1 RETURNING id_ot', [id]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Orden de trabajo no encontrada' });
+    }
+    res.json({ mensaje: 'Orden eliminada correctamente' });
+  } catch (error) {
+    console.error('Error eliminando orden:', error);
+    res.status(500).json({ error: 'Error interno al eliminar la orden' });
+  }
+});
 
+// ==========================================
+// CONSULTA POR PATENTE
+// ==========================================
 app.get('/api/consulta/:patente', async (req, res) => {
   try {
     const { patente } = req.params;
-    
-    const queryVehiculo = `
-      SELECT v.*, c.nombre_razon_social as nombre_cliente, c.rut, c.telefono, c.email
-      FROM vehiculo v
-      JOIN cliente c ON v.id_cliente = c.id_cliente
-      WHERE UPPER(v.patente) = UPPER($1)
-    `;
-    const resultVehiculo = await db.query(queryVehiculo, [patente]);
-    
-    if (resultVehiculo.rows.length === 0) {
+    const vehiculoRes = await db.query(
+      `SELECT v.*, c.nombre_razon_social AS nombre_cliente, c.rut, c.telefono, c.email
+       FROM vehiculo v
+       LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
+       WHERE UPPER(v.patente) = UPPER($1)`,
+      [patente]
+    );
+
+    if (vehiculoRes.rows.length === 0) {
       return res.status(404).json({ error: 'Vehículo no encontrado' });
     }
-    
-    const vehiculo = resultVehiculo.rows[0];
-    
-    const queryOrdenes = `
-      SELECT id_ot as id_orden, fecha_ingreso, diagnostico as descripcion_falla, estado, total_estimado
-      FROM orden_trabajo
-      WHERE id_vehiculo = $1
-      ORDER BY id_ot DESC
-    `;
-    const resultOrdenes = await db.query(queryOrdenes, [vehiculo.id_vehiculo]);
-    
-    res.json({ vehiculo, historial: resultOrdenes.rows });
+
+    const vehiculo = vehiculoRes.rows[0];
+    const ordenesRes = await db.query(
+      `SELECT id_ot AS id_orden, fecha_ingreso, diagnostico AS descripcion_falla, estado, total_estimado
+       FROM orden_trabajo
+       WHERE id_vehiculo = $1
+       ORDER BY id_ot DESC`,
+      [vehiculo.id_vehiculo]
+    );
+
+    res.json({ vehiculo, historial: ordenesRes.rows });
   } catch (error) {
     console.error('Error en consulta por patente:', error);
     res.status(500).json({ error: 'Error interno del servidor' });
@@ -331,21 +816,21 @@ app.get('/api/consulta/:patente', async (req, res) => {
 });
 
 // ==========================================
-// RUTAS DEL MÓDULO DE COTIZACIONES (Híbrido)
+// COTIZACIONES
 // ==========================================
-
 app.get('/api/cotizaciones', async (req, res) => {
   try {
-    const query = `
-      SELECT coti.*, 
-             COALESCE(v.patente, 'S/P') as patente, 
-             COALESCE(c.nombre_razon_social, coti.vehiculo_temporal, 'Cliente de Paso') as nombre_cliente
+    const result = await db.query(`
+      SELECT
+        coti.*,
+        COALESCE(v.patente, 'S/P') AS patente,
+        COALESCE(c.nombre_razon_social, coti.vehiculo_temporal, 'Cliente de Paso') AS nombre_cliente,
+        c.email
       FROM cotizacion coti
       LEFT JOIN vehiculo v ON coti.id_vehiculo = v.id_vehiculo
       LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
       ORDER BY coti.id_cotizacion DESC
-    `;
-    const result = await db.query(query);
+    `);
     res.json(result.rows);
   } catch (error) {
     console.error('Error obteniendo cotizaciones:', error);
@@ -355,12 +840,14 @@ app.get('/api/cotizaciones', async (req, res) => {
 
 app.post('/api/cotizaciones', async (req, res) => {
   try {
-    const { id_vehiculo, vehiculo_temporal, detalle, total } = req.body;
-    const idFinal = id_vehiculo ? id_vehiculo : null; 
-    
-    const query = 'INSERT INTO cotizacion (id_vehiculo, vehiculo_temporal, detalle, total) VALUES ($1, $2, $3, $4)';
-    await db.query(query, [idFinal, vehiculo_temporal, detalle, total]);
-    res.status(201).json({ mensaje: 'Cotización creada exitosamente' });
+    const { id_vehiculo, vehiculo_temporal, detalle, total, estado } = req.body;
+    const result = await db.query(
+      `INSERT INTO cotizacion (id_vehiculo, vehiculo_temporal, detalle, total, estado)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING *`,
+      [id_vehiculo || null, vehiculo_temporal || null, detalle, total || 0, estado || 'Borrador']
+    );
+    res.status(201).json({ mensaje: 'Cotización creada exitosamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error guardando cotización:', error);
     res.status(500).json({ error: 'Error interno al guardar en BD' });
@@ -371,113 +858,36 @@ app.put('/api/cotizaciones/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { detalle, total, estado } = req.body;
-    const query = 'UPDATE cotizacion SET detalle = $1, total = $2, estado = $3 WHERE id_cotizacion = $4';
-    await db.query(query, [detalle, total, estado, id]);
-    res.json({ mensaje: 'Cotización actualizada correctamente' });
+    const result = await db.query(
+      `UPDATE cotizacion
+       SET detalle = $1, total = $2, estado = $3
+       WHERE id_cotizacion = $4
+       RETURNING *`,
+      [detalle, total, estado, id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Cotización no encontrada' });
+    }
+    res.json({ mensaje: 'Cotización actualizada correctamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error actualizando cotización:', error);
     res.status(500).json({ error: 'Error interno al actualizar BD' });
   }
 });
 
-app.post('/api/cotizaciones/:id/enviar', async (req, res) => {
+app.delete('/api/cotizaciones/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { email, nombre_cliente, detalle, total } = req.body;
-
-    if (!email) {
-      return res.status(400).json({ error: 'El cliente no tiene un email registrado' });
+    const result = await db.query('DELETE FROM cotizacion WHERE id_cotizacion = $1 RETURNING id_cotizacion', [id]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Cotización no encontrada' });
     }
-
-    const transporter = nodemailer.createTransport({
-      service: 'gmail',
-      auth: {
-        user: 'tu_correo@gmail.com', 
-        pass: 'tu_contraseña_de_aplicacion' 
-      }
-    });
-
-    const neto = Math.round(total / 1.19);
-    const iva = total - neto;
-
-    const mailOptions = {
-      from: 'AutoAdmin Taller <tu_correo@gmail.com>',
-      to: email,
-      subject: `Cotización de Servicio #${id} - AutoAdmin`,
-      html: `
-        <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
-          <h2 style="color: #2563eb;">AutoAdmin - Taller Mecánico</h2>
-          <p>Hola <strong>${nombre_cliente}</strong>,</p>
-          <p>Adjuntamos el detalle de su cotización solicitada:</p>
-          <div style="background-color: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0;">
-            <p><strong>Detalle del servicio:</strong> ${detalle}</p>
-            <p><strong>Valor Neto:</strong> $${neto.toLocaleString('es-CL')}</p>
-            <p><strong>IVA (19%):</strong> $${iva.toLocaleString('es-CL')}</p>
-            <h3 style="color: #0f172a;">Total a Pagar: $${Number(total).toLocaleString('es-CL')}</h3>
-          </div>
-          <p>Para aprobar este presupuesto, por favor responda a este correo.</p>
-          <p>Saludos cordiales,<br>El equipo de AutoAdmin.</p>
-        </div>
-      `
-    };
-    
-    console.log(`Correo simulado enviado a ${email}`);
-    res.json({ mensaje: 'Cotización enviada exitosamente al correo del cliente' });
+    res.json({ mensaje: 'Cotización eliminada correctamente' });
   } catch (error) {
-    console.error('Error enviando correo:', error);
-    res.status(500).json({ error: 'Error interno al enviar el correo' });
+    console.error('Error eliminando cotización:', error);
+    res.status(500).json({ error: 'Error interno al eliminar cotización' });
   }
 });
-
-// ==========================================
-// RUTA DEL DASHBOARD (Métricas Reales)
-// ==========================================
-app.get('/api/dashboard/stats', async (req, res) => {
-  try {
-    // Contamos vehículos
-    const vehiculosRes = await db.query('SELECT COUNT(*) as total FROM vehiculo');
-    
-    // Contamos órdenes por estado
-    const diagnosticoRes = await db.query("SELECT COUNT(*) as total FROM orden_trabajo WHERE estado = 'Pendiente' OR estado = 'Ingresada'");
-    const reparacionRes = await db.query("SELECT COUNT(*) as total FROM orden_trabajo WHERE estado = 'En Proceso'");
-    const listosRes = await db.query("SELECT COUNT(*) as total FROM orden_trabajo WHERE estado = 'Terminado'");
-    
-    // Traemos las últimas 5 órdenes
-    const recientesRes = await db.query(`
-      SELECT o.id_ot as id_orden, v.patente, c.nombre_razon_social as cliente, o.diagnostico as trabajo, o.estado
-      FROM orden_trabajo o
-      JOIN vehiculo v ON o.id_vehiculo = v.id_vehiculo
-      JOIN cliente c ON v.id_cliente = c.id_cliente
-      ORDER BY o.id_ot DESC LIMIT 5
-    `);
-
-    res.json({
-      vehiculos: vehiculosRes.rows[0].total,
-      en_diagnostico: diagnosticoRes.rows[0].total,
-      en_reparacion: reparacionRes.rows[0].total,
-      listos: listosRes.rows[0].total,
-      recientes: recientesRes.rows.length > 0 ? recientesRes.rows : [] 
-    });
-  } catch (error) {
-    console.error('Error dashboard:', error);
-    res.status(500).json({ error: 'Error cargando dashboard' });
-  }
-});
-
-// ==========================================
-// FRONTEND (build de React servido por Express)
-// ==========================================
-const publicDir = path.join(__dirname, 'public');
-app.use(express.static(publicDir));
-// Cualquier GET que no sea /api devuelve index.html (la app React maneja la vista)
-app.use((req, res, next) => {
-  if (req.method !== 'GET' || req.path.startsWith('/api')) return next();
-  res.sendFile(path.join(publicDir, 'index.html'), (err) => { if (err) next(); });
-});
-
-// ==========================================
-// ALERTA SEMANAL DE INVENTARIO POR CORREO
-// ==========================================
 
 const crearTransporter = () => {
   return nodemailer.createTransport({
@@ -489,6 +899,96 @@ const crearTransporter = () => {
   });
 };
 
+app.post('/api/cotizaciones/:id/enviar', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { email, nombre_cliente, detalle, total } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ error: 'El cliente no tiene un email registrado' });
+    }
+
+    const montoTotal = Number(total) || 0;
+    const neto = Math.round(montoTotal / 1.19);
+    const iva = montoTotal - neto;
+
+    if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+      const transporter = crearTransporter();
+      await transporter.sendMail({
+        from: `AutoAdmin Taller <${process.env.EMAIL_USER}>`,
+        to: email,
+        subject: `Cotización de Servicio #${id} - AutoAdmin`,
+        html: `
+          <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
+            <h2 style="color: #2563eb;">AutoAdmin - Taller Mecánico</h2>
+            <p>Hola <strong>${nombre_cliente || 'Cliente'}</strong>,</p>
+            <p>Adjuntamos el detalle de su cotización solicitada:</p>
+            <div style="background-color: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0;">
+              <p><strong>Detalle del servicio:</strong> ${detalle}</p>
+              <p><strong>Valor Neto:</strong> $${neto.toLocaleString('es-CL')}</p>
+              <p><strong>IVA (19%):</strong> $${iva.toLocaleString('es-CL')}</p>
+              <h3 style="color: #0f172a;">Total a Pagar: $${montoTotal.toLocaleString('es-CL')}</h3>
+            </div>
+          </div>
+        `
+      });
+    } else {
+      console.log(`Correo simulado a ${email} (sin EMAIL_USER / EMAIL_PASS configurados)`);
+    }
+
+    await db.query(
+      `UPDATE cotizacion SET estado = 'Enviada' WHERE id_cotizacion = $1`,
+      [id]
+    );
+
+    res.json({ mensaje: 'Cotización enviada exitosamente al correo del cliente' });
+  } catch (error) {
+    console.error('Error enviando correo:', error);
+    res.status(500).json({ error: 'Error interno al enviar el correo' });
+  }
+});
+
+// ==========================================
+// DASHBOARD
+// ==========================================
+app.get('/api/dashboard/stats', async (req, res) => {
+  try {
+    const [vehiculosRes, diagnosticoRes, reparacionRes, listosRes, recientesRes] = await Promise.all([
+      db.query('SELECT COUNT(*)::int AS total FROM vehiculo'),
+      db.query("SELECT COUNT(*)::int AS total FROM orden_trabajo WHERE estado IN ('Pendiente', 'Ingresada')"),
+      db.query("SELECT COUNT(*)::int AS total FROM orden_trabajo WHERE estado IN ('En Proceso', 'En proceso')"),
+      db.query("SELECT COUNT(*)::int AS total FROM orden_trabajo WHERE estado IN ('Terminado', 'Terminada')"),
+      db.query(`
+        SELECT
+          o.id_ot AS id_orden,
+          v.patente,
+          c.nombre_razon_social AS cliente,
+          o.diagnostico AS trabajo,
+          o.estado
+        FROM orden_trabajo o
+        JOIN vehiculo v ON o.id_vehiculo = v.id_vehiculo
+        LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
+        ORDER BY o.id_ot DESC
+        LIMIT 5
+      `)
+    ]);
+
+    res.json({
+      vehiculos: vehiculosRes.rows[0].total,
+      en_diagnostico: diagnosticoRes.rows[0].total,
+      en_reparacion: reparacionRes.rows[0].total,
+      listos: listosRes.rows[0].total,
+      recientes: recientesRes.rows
+    });
+  } catch (error) {
+    console.error('Error dashboard:', error);
+    res.status(500).json({ error: 'Error cargando dashboard' });
+  }
+});
+
+// ==========================================
+// ALERTA SEMANAL DE INVENTARIO POR CORREO
+// ==========================================
 const enviarCorreoStockCritico = async (soloSiHayCriticos = true) => {
   const destino = process.env.ADMIN_EMAIL || process.env.EMAIL_USER;
   if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS || !destino) {
@@ -503,7 +1003,6 @@ const enviarCorreoStockCritico = async (soloSiHayCriticos = true) => {
   `);
 
   const criticos = result.rows;
-
   if (soloSiHayCriticos && criticos.length === 0) {
     console.log('Cron Stock: Sin repuestos críticos, no se envía correo.');
     return { enviado: false, cantidad: 0 };
@@ -516,8 +1015,11 @@ const enviarCorreoStockCritico = async (soloSiHayCriticos = true) => {
     year: 'numeric'
   });
 
-  const filasHtml = criticos.length > 0
-    ? criticos.map(item => `
+  const filasHtml =
+    criticos.length > 0
+      ? criticos
+          .map(
+            (item) => `
         <tr>
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace;">${item.codigo}</td>
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: 600;">${item.nombre}</td>
@@ -525,8 +1027,10 @@ const enviarCorreoStockCritico = async (soloSiHayCriticos = true) => {
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; color: #dc2626; font-weight: 700; text-align: center;">${Number(item.stock_actual)}</td>
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: center;">${Number(item.stock_minimo)}</td>
         </tr>
-      `).join('')
-    : `<tr><td colspan="5" style="padding: 16px; text-align: center; color: #047857;">Todo el inventario está sobre el stock mínimo.</td></tr>`;
+      `
+          )
+          .join('')
+      : `<tr><td colspan="5" style="padding: 16px; text-align: center; color: #047857;">Todo el inventario está sobre el stock mínimo.</td></tr>`;
 
   const transporter = crearTransporter();
   await transporter.sendMail({
@@ -553,9 +1057,6 @@ const enviarCorreoStockCritico = async (soloSiHayCriticos = true) => {
             </thead>
             <tbody>${filasHtml}</tbody>
           </table>
-          <p style="font-size: 12px; color: #64748b; margin-bottom: 0;">
-            Mensaje automático generado por el sistema de gestión de taller AutoAdmin.
-          </p>
         </div>
       </div>
     `
@@ -565,16 +1066,18 @@ const enviarCorreoStockCritico = async (soloSiHayCriticos = true) => {
   return { enviado: true, cantidad: criticos.length };
 };
 
-// Programado: todos los lunes a las 08:00 AM (hora de Chile)
-cron.schedule('0 8 * * 1', async () => {
-  try {
-    await enviarCorreoStockCritico(true);
-  } catch (error) {
-    console.error('Error en cron semanal de inventario:', error.message);
-  }
-}, { timezone: 'America/Santiago' });
+cron.schedule(
+  '0 8 * * 1',
+  async () => {
+    try {
+      await enviarCorreoStockCritico(true);
+    } catch (error) {
+      console.error('Error en cron semanal de inventario:', error.message);
+    }
+  },
+  { timezone: 'America/Santiago' }
+);
 
-// Ruta manual para probar y demostrar en vivo en la tesis
 app.post('/api/notificaciones/correo-stock', async (req, res) => {
   try {
     const resultado = await enviarCorreoStockCritico(false);
@@ -587,8 +1090,89 @@ app.post('/api/notificaciones/correo-stock', async (req, res) => {
     res.status(500).json({ error: error.message || 'Error al enviar el correo' });
   }
 });
+/// Ia
+app.use('/api/chatbot', chatbotRoutes); // mantiene /api/chatbot/preguntar y /api/chatbot/limpiar
+app.use('/api', chatbotRoutes);// FRONTEND (build de React servido por Express)
+// ==========================================
+const publicDir = path.join(__dirname, 'public');
+app.use(express.static(publicDir));
+app.use((req, res, next) => {
+  if (req.method !== 'GET' || req.path.startsWith('/api')) return next();
+  res.sendFile(path.join(publicDir, 'index.html'), (err) => {
+    if (err) next();
+  });
+});
+// ==========================================
+// Movmiento mecanico
+// ==========================================
+app.get('/api/trabajadores/historial-ordenes', async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT
+        m.id_mecanico,
+        m.nombre AS mecanico,
+        m.rut,
+        m.cargo,
+        m.activo,
+        ot.id_ot,
+        ot.fecha_ingreso,
+        ot.fecha_cierre,
+        ot.fecha_entrega,
+        ot.estado,
+        ot.diagnostico,
+        ot.total_estimado,
+        COALESCE(om.rol_asignado, 'Principal') AS rol_asignado,
+        v.patente,
+        v.marca,
+        v.modelo,
+        v.anio,
+        COALESCE(c.nombre_razon_social, 'Sin cliente') AS cliente
+      FROM mecanico m
+      LEFT JOIN orden_trabajo ot ON ot.id_mecanico = m.id_mecanico
+      LEFT JOIN ot_mecanico om ON om.id_ot = ot.id_ot AND om.id_mecanico = m.id_mecanico
+      LEFT JOIN vehiculo v ON v.id_vehiculo = ot.id_vehiculo
+      LEFT JOIN cliente c ON c.id_cliente = v.id_cliente
+      ORDER BY m.nombre ASC, ot.id_ot DESC NULLS LAST
+    `);
 
-// Iniciar servidor
+    const agrupado = new Map();
+
+    for (const row of result.rows) {
+      if (!agrupado.has(row.id_mecanico)) {
+        agrupado.set(row.id_mecanico, {
+          id_mecanico: row.id_mecanico,
+          mecanico: row.mecanico,
+          rut: row.rut,
+          cargo: row.cargo,
+          activo: row.activo,
+          ordenes: []
+        });
+      }
+
+      if (row.id_ot) {
+        agrupado.get(row.id_mecanico).ordenes.push({
+          id_ot: row.id_ot,
+          patente: row.patente || '-',
+          vehiculo: [row.marca, row.modelo, row.anio].filter(Boolean).join(' ') || '-',
+          cliente: row.cliente,
+          estado: row.estado,
+          rol_asignado: row.rol_asignado,
+          fecha_ingreso: row.fecha_ingreso,
+          fecha_cierre: row.fecha_cierre,
+          fecha_entrega: row.fecha_entrega,
+          diagnostico: row.diagnostico || '-',
+          total_estimado: Number(row.total_estimado) || 0
+        });
+      }
+    }
+
+    res.json(Array.from(agrupado.values()));
+  } catch (error) {
+    console.error('Error obteniendo historial de órdenes por mecánico:', error);
+    res.status(500).json({ error: 'Error interno al cargar el historial de mecánicos' });
+  }
+});
+
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor corriendo en puerto ${PORT}`);
 });

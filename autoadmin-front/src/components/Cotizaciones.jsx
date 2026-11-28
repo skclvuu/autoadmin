@@ -1,11 +1,19 @@
 import { useState, useEffect } from 'react'
 import VehiculoSelect from './VehiculoSelect'
 
-export default function Cotizaciones() {
+const ESTADOS_COTIZACION = [
+  { id: 'Todas', label: 'Todas' },
+  { id: 'Borrador', label: 'Borradores' },
+  { id: 'Rechazada', label: 'Rechazadas' },
+  { id: 'Aprobada', label: 'Aprobadas' },
+  { id: 'Emitida', label: 'Emitidas' }
+]
+
+export default function Cotizaciones({ seccionActiva = 'nueva' }) {
   const [cotizaciones, setCotizaciones] = useState([])
   const [vehiculos, setVehiculos] = useState([])
   const [cargando, setCargando] = useState(true)
-  
+
   const [formulario, setFormulario] = useState({
     id_vehiculo: '',
     fecha: new Date().toISOString().split('T')[0],
@@ -13,10 +21,12 @@ export default function Cotizaciones() {
     mano_obra: '',
     repuestos: '',
     otros: '',
-    detalle: ''
+    detalle: '',
+    estado: 'Emitida'
   })
-  
+
   const [busqueda, setBusqueda] = useState('')
+  const [filtroEstado, setFiltroEstado] = useState('Todas')
   const [paginaActual, setPaginaActual] = useState(1)
   const registrosPorPagina = 20
 
@@ -24,15 +34,16 @@ export default function Cotizaciones() {
     try {
       const resCotizaciones = await fetch('/api/cotizaciones')
       const dataCoti = await resCotizaciones.json()
-      setCotizaciones(dataCoti)
+      setCotizaciones(Array.isArray(dataCoti) ? dataCoti : [])
 
       const resVehiculos = await fetch('/api/vehiculos')
       const dataVehiculos = await resVehiculos.json()
-      setVehiculos(dataVehiculos)
-      
+      setVehiculos(Array.isArray(dataVehiculos) ? dataVehiculos : [])
+
       setCargando(false)
     } catch (error) {
       console.error('Error conectando al backend:', error)
+      setCargando(false)
     }
   }
 
@@ -40,17 +51,24 @@ export default function Cotizaciones() {
     cargarDatos()
   }, [])
 
+  useEffect(() => {
+    setPaginaActual(1)
+  }, [seccionActiva])
+
   const manejarCambio = (e) => {
     setFormulario({ ...formulario, [e.target.name]: e.target.value })
   }
 
-  const neto = (Number(formulario.mano_obra) || 0) + (Number(formulario.repuestos) || 0) + (Number(formulario.otros) || 0)
+  const neto =
+    (Number(formulario.mano_obra) || 0) +
+    (Number(formulario.repuestos) || 0) +
+    (Number(formulario.otros) || 0)
   const iva = Math.round(neto * 0.19)
   const totalEstimado = neto + iva
 
   const guardarCotizacion = async (e) => {
     e.preventDefault()
-    const detalleCompleto = `${formulario.servicio.toUpperCase()} | MO: $${formulario.mano_obra} | Repuestos: $${formulario.repuestos} | Otros: $${formulario.otros} | Nota: ${formulario.detalle}`
+    const detalleCompleto = `${formulario.servicio.toUpperCase()} | MO: $${formulario.mano_obra || 0} | Repuestos: $${formulario.repuestos || 0} | Otros: $${formulario.otros || 0} | Nota: ${formulario.detalle}`
 
     try {
       const respuesta = await fetch('/api/cotizaciones', {
@@ -59,11 +77,21 @@ export default function Cotizaciones() {
         body: JSON.stringify({
           id_vehiculo: formulario.id_vehiculo,
           detalle: detalleCompleto,
-          total: totalEstimado
+          total: totalEstimado,
+          estado: formulario.estado || 'Emitida'
         })
       })
       if (respuesta.ok) {
-        setFormulario({ id_vehiculo: '', fecha: new Date().toISOString().split('T')[0], servicio: '', mano_obra: '', repuestos: '', otros: '', detalle: '' })
+        setFormulario({
+          id_vehiculo: '',
+          fecha: new Date().toISOString().split('T')[0],
+          servicio: '',
+          mano_obra: '',
+          repuestos: '',
+          otros: '',
+          detalle: '',
+          estado: 'Emitida'
+        })
         cargarDatos()
       }
     } catch (error) {
@@ -71,7 +99,6 @@ export default function Cotizaciones() {
     }
   }
 
-  // Guardado automático al cambiar el valor del select
   const cambiarEstadoRapido = async (coti, nuevoEstado) => {
     try {
       await fetch(`/api/cotizaciones/${coti.id_cotizacion}`, {
@@ -85,46 +112,487 @@ export default function Cotizaciones() {
     }
   }
 
-  const generarPDF = (coti) => {
-    const netoCalc = Math.round(coti.total / 1.19)
-    const ivaCalc = coti.total - netoCalc
-    const fechaFormat = new Date(coti.fecha_emision).toLocaleDateString('es-CL')
+const buscarDatosClienteExtra = async (coti) => {
+    const vehLocal = vehiculos.find(
+      (v) => String(v.patente || '').trim().toUpperCase() === String(coti.patente || '').trim().toUpperCase()
+    )
+
+    let extra = {
+      nombre: coti.nombre_cliente || vehLocal?.nombre_cliente || 'Cliente sin registrar',
+      rut: coti.rut || coti.cliente_rut || vehLocal?.rut || vehLocal?.cliente_rut || '',
+      telefono: coti.telefono || coti.cliente_telefono || vehLocal?.telefono || vehLocal?.cliente_telefono || '',
+      email: coti.email || coti.correo || coti.cliente_email || vehLocal?.email || vehLocal?.correo || '',
+      direccion: coti.direccion || coti.cliente_direccion || vehLocal?.direccion || vehLocal?.cliente_direccion || ''
+    }
+
+    if (coti.patente && (!extra.rut || !extra.telefono || !extra.email)) {
+      try {
+        const res = await fetch(`/api/patente/${encodeURIComponent(String(coti.patente).trim())}`)
+        if (res.ok) {
+          const data = await res.json()
+          const cli = data?.cliente
+          if (cli) {
+            extra = {
+              nombre: cli.nombre || cli.nombre_razon_social || extra.nombre,
+              rut: cli.rut || extra.rut,
+              telefono: cli.telefono || extra.telefono,
+              email: cli.email || cli.correo || extra.email,
+              direccion: cli.direccion || extra.direccion
+            }
+          }
+        }
+      } catch {
+        // Ignorar si la consulta adicional no responde
+      }
+    }
+
+    return extra
+  }
+
+  const parsearDetalleCotizacion = (coti, netoFallback) => {
+    const raw = String(coti.detalle || '').trim()
+    const partes = raw.split('|').map((p) => p.trim()).filter(Boolean)
+
+    let servicioPrincipal = 'Servicio automotriz'
+    let notaObservacion = ''
+    const items = []
+
+    const extraerMonto = (txt) => {
+      const limpio = String(txt || '').replace(/[^0-9]/g, '')
+      return Number(limpio) || 0
+    }
+
+    partes.forEach((parte, index) => {
+      if (index === 0 && !parte.includes(':')) {
+        servicioPrincipal = parte
+        return
+      }
+
+      if (/^mo\s*:/i.test(parte)) {
+        const val = extraerMonto(parte)
+        if (val > 0) {
+          items.push({
+            descripcion: 'mano de obra',
+            cantidad: 1,
+            unitario: val,
+            subtotal: val
+          })
+        }
+        return
+      }
+
+      if (/^repuestos\s*:/i.test(parte)) {
+        const val = extraerMonto(parte)
+        if (val > 0) {
+          items.push({
+            descripcion: 'repuestos',
+            cantidad: 1,
+            unitario: val,
+            subtotal: val
+          })
+        }
+        return
+      }
+
+      if (/^otros\s*:/i.test(parte)) {
+        const val = extraerMonto(parte)
+        if (val > 0) {
+          items.push({
+            descripcion: 'otros costos',
+            cantidad: 1,
+            unitario: val,
+            subtotal: val
+          })
+        }
+        return
+      }
+
+      if (/^nota\s*:/i.test(parte)) {
+        notaObservacion = parte.replace(/^nota\s*:/i, '').trim()
+        return
+      }
+
+      if (index === 0) {
+        servicioPrincipal = parte
+      }
+    })
+
+    if (items.length === 0) {
+      items.push({
+        descripcion: servicioPrincipal || raw || 'Servicio automotriz',
+        cantidad: 1,
+        unitario: netoFallback,
+        subtotal: netoFallback
+      })
+    }
+
+    return {
+      servicioPrincipal: servicioPrincipal.toLowerCase(),
+      notaObservacion: notaObservacion || 'Sin observaciones adicionales.',
+      items
+    }
+  }
+
+  const generarPDF = async (coti) => {
+    const totalNum = Number(coti.total) || 0
+    const netoCalc = Math.round(totalNum / 1.19)
+    const ivaCalc = totalNum - netoCalc
+
+    const fechaObj = coti.fecha_emision ? new Date(coti.fecha_emision) : new Date()
+    const fechaLarga = Number.isNaN(fechaObj.getTime())
+      ? '-'
+      : fechaObj.toLocaleDateString('es-CL', {
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric'
+        })
+
+    const clienteExtra = await buscarDatosClienteExtra(coti)
+    const { servicioPrincipal, notaObservacion, items } = parsearDetalleCotizacion(coti, netoCalc)
+    const logoUrl = `${window.location.origin}/logo-taller.jpeg`
+
+    const filasItemsHtml = items
+      .map(
+        (it) => `
+        <tr>
+          <td>${it.descripcion}</td>
+          <td class="center">${it.cantidad}</td>
+          <td class="right">$${Number(it.unitario).toLocaleString('es-CL')}</td>
+          <td class="right bold">$${Number(it.subtotal).toLocaleString('es-CL')}</td>
+        </tr>
+      `
+      )
+      .join('')
+
+    const datosClienteHtml = [
+      `<div class="meta-item"><strong>Nombre:</strong> ${clienteExtra.nombre || '-'}</div>`,
+      clienteExtra.rut ? `<div class="meta-item"><strong>RUT:</strong> ${clienteExtra.rut}</div>` : '',
+      clienteExtra.telefono ? `<div class="meta-item"><strong>Teléfono:</strong> ${clienteExtra.telefono}</div>` : '',
+      clienteExtra.email ? `<div class="meta-item"><strong>Correo:</strong> ${clienteExtra.email}</div>` : '',
+      clienteExtra.direccion ? `<div class="meta-item"><strong>Dirección:</strong> ${clienteExtra.direccion}</div>` : ''
+    ]
+      .filter(Boolean)
+      .join('')
 
     const html = `
       <!DOCTYPE html>
-      <html>
+      <html lang="es">
         <head>
           <meta charset="UTF-8" />
           <title>Cotización #${coti.id_cotizacion}</title>
           <style>
-            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; padding: 40px; color: #333; }
-            .header { text-align: center; border-bottom: 2px solid #2563eb; padding-bottom: 20px; margin-bottom: 30px; }
-            .box { padding: 15px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; margin-bottom: 20px; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
-            th, td { border: 1px solid #cbd5e1; padding: 12px; text-align: left; }
-            th { background-color: #f1f5f9; }
-            .totales { width: 300px; float: right; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; }
-            .totales div { display: flex; justify-content: space-between; padding: 10px 15px; border-bottom: 1px solid #e2e8f0; }
-            .total-final { background-color: #2563eb; color: white; font-weight: bold; font-size: 18px; }
+            @page { size: letter; margin: 14mm 16mm; }
+            * { box-sizing: border-box; }
+            body {
+              font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+              margin: 0;
+              padding: 0;
+              color: #1e293b;
+              background: #ffffff;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
+            .sheet {
+              width: 100%;
+              max-width: 760px;
+              margin: 0 auto;
+              min-height: 960px;
+              display: flex;
+              flex-direction: column;
+              justify-content: space-between;
+            }
+            .header-row {
+              display: flex;
+              justify-content: space-between;
+              align-items: flex-start;
+              gap: 20px;
+              margin-bottom: 18px;
+            }
+            .brand-left {
+              display: flex;
+              align-items: flex-start;
+              gap: 14px;
+            }
+            .logo-img {
+              width: 84px;
+              height: 62px;
+              object-fit: cover;
+              border-radius: 6px;
+              background: #0f172a;
+              border: 1px solid #fecaca;
+              flex-shrink: 0;
+            }
+            .brand-name {
+              margin: 0;
+              font-size: 26px;
+              font-weight: 800;
+              color: #b91c1c;
+              line-height: 1.1;
+            }
+            .brand-sub {
+              margin: 6px 0 2px 0;
+              font-size: 13px;
+              font-weight: 700;
+              color: #1e293b;
+            }
+            .brand-desc {
+              margin: 0;
+              font-size: 12px;
+              color: #475569;
+            }
+            .quote-box {
+              width: 245px;
+              border: 1.5px solid #dc2626;
+              padding: 12px 14px;
+              text-align: center;
+              background: #ffffff;
+            }
+            .quote-title {
+              font-size: 12px;
+              font-weight: 800;
+              color: #b91c1c;
+              letter-spacing: 0.04em;
+            }
+            .quote-num {
+              font-size: 22px;
+              font-weight: 800;
+              color: #dc2626;
+              margin: 6px 0;
+            }
+            .quote-note {
+              font-size: 10px;
+              font-weight: 700;
+              color: #b91c1c;
+              letter-spacing: 0.03em;
+            }
+            .divider {
+              border: none;
+              border-top: 1px solid #fca5a5;
+              margin: 0 0 10px 0;
+            }
+            .date-line {
+              text-align: right;
+              font-size: 12px;
+              font-weight: 700;
+              color: #0f172a;
+              margin-bottom: 22px;
+            }
+            .two-cols {
+              display: grid;
+              grid-template-columns: 1fr 1fr;
+              gap: 32px;
+              margin-bottom: 24px;
+            }
+            .col-heading {
+              margin: 0 0 10px 0;
+              font-size: 12px;
+              font-weight: 800;
+              color: #b91c1c;
+              text-transform: uppercase;
+              letter-spacing: 0.03em;
+            }
+            .meta-item {
+              font-size: 12.5px;
+              color: #1e293b;
+              margin-bottom: 6px;
+            }
+            .meta-item strong {
+              color: #0f172a;
+            }
+            table.items-table {
+              width: 100%;
+              border-collapse: collapse;
+              margin-bottom: 24px;
+              border: 1px solid #fecaca;
+            }
+            table.items-table thead tr.banner-row th {
+              background: #991b1b;
+              color: #ffffff;
+              font-size: 12px;
+              font-weight: 700;
+              text-align: center;
+              padding: 9px 10px;
+              letter-spacing: 0.04em;
+            }
+            table.items-table thead tr.cols-row th {
+              background: #fef2f2;
+              color: #991b1b;
+              font-size: 12px;
+              font-weight: 700;
+              padding: 9px 12px;
+              border: 1px solid #fecaca;
+              text-align: left;
+            }
+            table.items-table thead tr.cols-row th.center { text-align: center; }
+            table.items-table thead tr.cols-row th.right { text-align: right; }
+            table.items-table tbody td {
+              padding: 10px 12px;
+              font-size: 12.5px;
+              border: 1px solid #fecaca;
+              color: #1e293b;
+            }
+            table.items-table tbody td.center { text-align: center; }
+            table.items-table tbody td.right { text-align: right; white-space: nowrap; }
+            table.items-table tbody td.bold { font-weight: 700; color: #0f172a; }
+            .obs-box {
+              border: 1px solid #fecaca;
+              padding: 16px 20px 38px 20px;
+              background: #ffffff;
+              margin-bottom: 24px;
+            }
+            .obs-title {
+              text-align: center;
+              font-size: 12px;
+              font-weight: 800;
+              color: #0f172a;
+              margin-bottom: 14px;
+              letter-spacing: 0.03em;
+            }
+            .obs-body {
+              margin: 0;
+              font-size: 12.5px;
+              color: #1e293b;
+              line-height: 1.5;
+            }
+            .bottom-section {
+              display: flex;
+              justify-content: space-between;
+              align-items: flex-end;
+              gap: 24px;
+              padding-top: 24px;
+            }
+            .legal-note {
+              font-size: 11px;
+              color: #334155;
+              line-height: 1.55;
+            }
+            .legal-note strong {
+              color: #0f172a;
+            }
+            table.totals-table {
+              width: 245px;
+              border-collapse: collapse;
+              border: 1px solid #fecaca;
+              flex-shrink: 0;
+            }
+            table.totals-table td {
+              padding: 8px 12px;
+              font-size: 12px;
+              border-bottom: 1px solid #fecaca;
+              color: #0f172a;
+            }
+            table.totals-table td.label {
+              font-weight: 700;
+            }
+            table.totals-table td.val {
+              text-align: right;
+              font-weight: 700;
+              white-space: nowrap;
+            }
+            table.totals-table tr.total-final td {
+              background: #991b1b;
+              color: #ffffff;
+              font-weight: 800;
+              font-size: 13px;
+              border-bottom: none;
+            }
           </style>
         </head>
         <body>
-          <div class="header"><h1>AutoAdmin</h1><p>Cotización Comercial</p></div>
-          <div class="box">
-            <strong>Cliente:</strong> ${coti.nombre_cliente} | <strong>Patente:</strong> ${coti.patente} | <strong>Fecha:</strong> ${fechaFormat}
+          <div class="sheet">
+            <div>
+              <div class="header-row">
+                <div class="brand-left">
+                  <img
+                    src="${logoUrl}"
+                    alt="Logo Taller"
+                    class="logo-img"
+                    onerror="this.style.display='none'"
+                  />
+                  <div>
+                    <h1 class="brand-name">AutoAdmin</h1>
+                    <p class="brand-sub">Taller mecánico</p>
+                    <p class="brand-desc">Gestión de servicios automotrices</p>
+                  </div>
+                </div>
+
+                <div class="quote-box">
+                  <div class="quote-title">COTIZACIÓN</div>
+                  <div class="quote-num">N° ${coti.id_cotizacion}</div>
+                  <div class="quote-note">DOCUMENTO NO TRIBUTARIO</div>
+                </div>
+              </div>
+
+              <hr class="divider" />
+              <div class="date-line">Fecha: ${fechaLarga}</div>
+
+              <div class="two-cols">
+                <div>
+                  <h3 class="col-heading">DATOS DEL CLIENTE</h3>
+                  ${datosClienteHtml}
+                </div>
+
+                <div>
+                  <h3 class="col-heading">INFORMACIÓN DEL SERVICIO</h3>
+                  <div class="meta-item"><strong>Patente:</strong> ${coti.patente || '-'}</div>
+                  <div class="meta-item"><strong>Estado:</strong> ${coti.estado || 'Emitida'}</div>
+                  <div class="meta-item"><strong>Servicio:</strong> ${servicioPrincipal}</div>
+                </div>
+              </div>
+
+              <table class="items-table">
+                <thead>
+                  <tr class="banner-row">
+                    <th colspan="4">DETALLE DE ÍTEMS Y SERVICIOS</th>
+                  </tr>
+                  <tr class="cols-row">
+                    <th>Descripción</th>
+                    <th class="center" style="width: 110px;">Cantidad</th>
+                    <th class="right" style="width: 140px;">Precio unitario</th>
+                    <th class="right" style="width: 140px;">Subtotal</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filasItemsHtml}
+                </tbody>
+              </table>
+
+              <div class="obs-box">
+                <div class="obs-title">OBSERVACIONES</div>
+                <p class="obs-body">${notaObservacion}</p>
+              </div>
+            </div>
+
+            <div class="bottom-section">
+              <div class="legal-note">
+                <div><strong>AutoAdmin - Cotización de servicio</strong></div>
+                <div>Documento referencial de presupuesto.</div>
+                <div>No constituye factura ni comprobante de pago.</div>
+                <div>Valores expresados en pesos chilenos.</div>
+              </div>
+
+              <table class="totals-table">
+                <tbody>
+                  <tr>
+                    <td class="label">MONTO NETO</td>
+                    <td class="val">$${netoCalc.toLocaleString('es-CL')}</td>
+                  </tr>
+                  <tr>
+                    <td class="label">IVA 19%</td>
+                    <td class="val">$${ivaCalc.toLocaleString('es-CL')}</td>
+                  </tr>
+                  <tr class="total-final">
+                    <td class="label">MONTO TOTAL</td>
+                    <td class="val">$${totalNum.toLocaleString('es-CL')}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
-          <table>
-            <thead><tr><th>Detalle del Servicio (Incluye desglose MO y Repuestos)</th></tr></thead>
-            <tbody><tr><td>${coti.detalle}</td></tr></tbody>
-          </table>
-          <div class="totales">
-            <div><span>Neto:</span> <span>$${netoCalc.toLocaleString('es-CL')}</span></div>
-            <div><span>IVA (19%):</span> <span>$${ivaCalc.toLocaleString('es-CL')}</span></div>
-            <div class="total-final"><span>TOTAL:</span> <span>$${Number(coti.total).toLocaleString('es-CL')}</span></div>
-          </div>
+
           <script>
             window.onload = function() {
-              setTimeout(function() { window.print(); }, 200);
+              setTimeout(function() { window.print(); }, 250);
             };
           </script>
         </body>
@@ -138,203 +606,468 @@ export default function Cotizaciones() {
   }
 
   const enviarPorCorreo = async (coti) => {
-    const emailPrompt = window.prompt(`Ingrese correo para enviar cotización a ${coti.nombre_cliente}:`, "cliente@ejemplo.com")
+    const emailPrompt = window.prompt(
+      `Ingrese correo para enviar cotización a ${coti.nombre_cliente}:`,
+      'cliente@ejemplo.com'
+    )
     if (!emailPrompt) return
     try {
       const res = await fetch(`/api/cotizaciones/${coti.id_cotizacion}/enviar`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: emailPrompt, nombre_cliente: coti.nombre_cliente, detalle: coti.detalle, total: coti.total })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: emailPrompt,
+          nombre_cliente: coti.nombre_cliente,
+          detalle: coti.detalle,
+          total: coti.total
+        })
       })
       if (res.ok) alert('Cotización enviada exitosamente.')
-    } catch (error) { alert('Error al enviar correo.') }
-  }
-
-  const filtradas = cotizaciones.filter(coti => 
-    coti.patente.toLowerCase().includes(busqueda.toLowerCase()) ||
-    coti.nombre_cliente.toLowerCase().includes(busqueda.toLowerCase())
-  )
-  const totalPaginas = Math.ceil(filtradas.length / registrosPorPagina)
-  const paginadas = filtradas.slice((paginaActual - 1) * registrosPorPagina, paginaActual * registrosPorPagina)
-
-  const formatearDinero = (monto) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(monto)
-
-  const obtenerColorEstado = (estado) => {
-    switch(estado) {
-      case 'Emitida': return { bg: '#ffedd5', text: '#c2410c' } 
-      case 'Aprobada': return { bg: '#dbeafe', text: '#1d4ed8' }
-      case 'Rechazada': return { bg: '#fee2e2', text: '#b91c1c' }
-      default: return { bg: '#f1f5f9', text: '#475569' }
+    } catch {
+      alert('Error al enviar correo.')
     }
   }
 
-  const inputStyle = { width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', marginTop: '6px', fontSize: '14px', fontFamily: 'inherit', color: '#1c2434', boxSizing: 'border-box' }
+  const normalizarEstado = (valor) => String(valor || '').trim().toLowerCase()
 
-  return (
-    <>
-      <p style={{ color: '#64748b', margin: '0 0 32px 0' }}>
-        Creación de cotizaciones para servicios y reparaciones del taller
-      </p>
-      
-      <div style={{ backgroundColor: 'white', padding: '24px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #e2e8f0', marginBottom: '32px' }}>
-        <h3 style={{ margin: '0 0 24px 0', fontSize: '18px' }}>Nueva cotización</h3>
-        
-        <form onSubmit={guardarCotizacion}>
-          <div className="grid-2" style={{ marginBottom: '20px' }}>
-            <div>
-              <label style={{ fontSize: '14px', fontWeight: '500' }}>Vehículo (Cliente)</label>
-              <VehiculoSelect
-                name="id_vehiculo"
-                vehiculos={vehiculos}
-                value={formulario.id_vehiculo}
-                onChange={manejarCambio}
-                required
-                style={inputStyle}
-                placeholder="Seleccione un vehículo..."
-                formato={(v) => `${v.patente} - ${v.nombre_cliente}`}
-              />
-            </div>
-            <div>
-              <label style={{ fontSize: '14px', fontWeight: '500' }}>Fecha de cotización</label>
-              <input type="date" name="fecha" value={formulario.fecha} onChange={manejarCambio} style={inputStyle} />
-            </div>
-            
-            <div>
-              <label style={{ fontSize: '14px', fontWeight: '500' }}>Servicio principal</label>
-              <input type="text" name="servicio" value={formulario.servicio} onChange={manejarCambio} placeholder="Ej: Cambio de frenos" required style={inputStyle} />
-            </div>
-            <div>
-              <label style={{ fontSize: '14px', fontWeight: '500' }}>Mano de obra (Neto)</label>
-              <input type="number" name="mano_obra" value={formulario.mano_obra} onChange={manejarCambio} placeholder="Ej: 25000" style={inputStyle} />
-            </div>
-            
-            <div>
-              <label style={{ fontSize: '14px', fontWeight: '500' }}>Costo de repuestos (Neto)</label>
-              <input type="number" name="repuestos" value={formulario.repuestos} onChange={manejarCambio} placeholder="Ej: 35000" style={inputStyle} />
-            </div>
-            <div>
-              <label style={{ fontSize: '14px', fontWeight: '500' }}>Otros costos (Neto)</label>
-              <input type="number" name="otros" value={formulario.otros} onChange={manejarCambio} placeholder="Ej: 8000" style={inputStyle} />
-            </div>
+  const coincideFiltroEstado = (estadoItem, filtroId) => {
+    if (filtroId === 'Todas') return true
+    const e = normalizarEstado(estadoItem)
+    const f = normalizarEstado(filtroId)
+    return e === f || e.startsWith(f.slice(0, -1))
+  }
+
+  const filtradas = cotizaciones.filter((coti) => {
+    const pasaEstado = coincideFiltroEstado(coti.estado, filtroEstado)
+    const q = busqueda.trim().toLowerCase()
+    const pasaBusqueda =
+      !q ||
+      String(coti.id_cotizacion || '').toLowerCase().includes(q) ||
+      String(coti.patente || '').toLowerCase().includes(q) ||
+      String(coti.nombre_cliente || '').toLowerCase().includes(q) ||
+      String(coti.detalle || '').toLowerCase().includes(q)
+    return pasaEstado && pasaBusqueda
+  })
+
+  const totalPaginas = Math.ceil(filtradas.length / registrosPorPagina)
+  const paginadas = filtradas.slice(
+    (paginaActual - 1) * registrosPorPagina,
+    paginaActual * registrosPorPagina
+  )
+
+  const formatearDinero = (monto) =>
+    new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(monto)
+
+  const obtenerColorEstado = (estado) => {
+    switch (normalizarEstado(estado)) {
+      case 'emitida':
+      case 'emitidas':
+        return { bg: '#ffedd5', text: '#c2410c' }
+      case 'aprobada':
+      case 'aprobadas':
+        return { bg: '#dbeafe', text: '#1d4ed8' }
+      case 'rechazada':
+      case 'rechazadas':
+        return { bg: '#fee2e2', text: '#b91c1c' }
+      default:
+        return { bg: '#f1f5f9', text: '#475569' }
+    }
+  }
+
+  const inputStyle = {
+    width: '100%',
+    padding: '10px 12px',
+    borderRadius: '6px',
+    border: '1px solid var(--border-color)',
+    marginTop: '6px',
+    fontSize: '14px',
+    fontFamily: 'inherit',
+    color: 'var(--text-main)',
+    backgroundColor: 'transparent',
+    boxSizing: 'border-box'
+  }
+
+  const renderFormularioNueva = () => (
+    <div
+      style={{
+        backgroundColor: 'var(--bg-card)',
+        padding: '24px',
+        borderRadius: '12px',
+        boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
+        border: '1px solid var(--border-color)',
+        marginBottom: '32px'
+      }}
+    >
+      <h3 style={{ margin: '0 0 24px 0', fontSize: '18px', color: 'var(--text-main)' }}>
+        Nueva cotización
+      </h3>
+
+      <form onSubmit={guardarCotizacion}>
+        <div className="grid-2" style={{ marginBottom: '20px' }}>
+          <div>
+            <label style={{ fontSize: '14px', fontWeight: '500' }}>Vehículo (Cliente)</label>
+            <VehiculoSelect
+              name="id_vehiculo"
+              vehiculos={vehiculos}
+              value={formulario.id_vehiculo}
+              onChange={manejarCambio}
+              required
+              style={inputStyle}
+              placeholder="Seleccione un vehículo..."
+              formato={(v) => `${v.patente} - ${v.nombre_cliente}`}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '14px', fontWeight: '500' }}>Fecha de cotización</label>
+            <input
+              type="date"
+              name="fecha"
+              value={formulario.fecha}
+              onChange={manejarCambio}
+              style={inputStyle}
+            />
           </div>
 
-          <div style={{ marginBottom: '24px' }}>
-            <label style={{ fontSize: '14px', fontWeight: '500' }}>Detalle adicional de la cotización</label>
-            <textarea name="detalle" value={formulario.detalle} onChange={manejarCambio} rows="4" placeholder="Ej: Se considera cambio de pastillas delanteras..." style={{...inputStyle, resize: 'vertical'}}></textarea>
-          </div>
-
-          <div className="total-box" style={{ backgroundColor: '#f8fafc', padding: '20px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '24px' }}>
-            <div>
-              <h4 style={{ margin: '0 0 8px 0', fontSize: '14px', color: '#64748b' }}>Total estimado (IVA Incluido)</h4>
-              <p style={{ margin: 0, fontSize: '32px', fontWeight: 'bold', color: '#1e293b' }}>${totalEstimado.toLocaleString('es-CL')}</p>
-            </div>
-            {totalEstimado > 0 && (
-              <div style={{ textAlign: 'right', color: '#64748b', fontSize: '14px' }}>
-                <div>Neto: ${neto.toLocaleString('es-CL')}</div>
-                <div>IVA: ${iva.toLocaleString('es-CL')}</div>
-              </div>
-            )}
-          </div>
-
-          <button type="submit" style={{ backgroundColor: '#2563eb', color: 'white', border: 'none', padding: '10px 24px', borderRadius: '6px', fontWeight: '500', cursor: 'pointer' }}>Guardar cotización</button>
-        </form>
-      </div>
-
-      <div style={{ backgroundColor: 'white', padding: '24px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid #e2e8f0' }}>
-        <div className="header-flex" style={{ marginBottom: '24px' }}>
-          <h3 style={{ margin: 0, fontSize: '18px' }}>Cotizaciones registradas</h3>
-          <div className="search-box">
+          <div>
+            <label style={{ fontSize: '14px', fontWeight: '500' }}>Servicio principal</label>
             <input
               type="text"
-              placeholder="Buscar patente o cliente..."
-              value={busqueda}
-              onChange={(e) => { setBusqueda(e.target.value); setPaginaActual(1) }}
-              style={{ ...inputStyle, marginTop: 0, borderColor: '#38bdf8' }}
+              name="servicio"
+              value={formulario.servicio}
+              onChange={manejarCambio}
+              placeholder="Ej: Cambio de frenos"
+              required
+              style={inputStyle}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '14px', fontWeight: '500' }}>Mano de obra (Neto)</label>
+            <input
+              type="number"
+              name="mano_obra"
+              value={formulario.mano_obra}
+              onChange={manejarCambio}
+              placeholder="Ej: 25000"
+              style={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label style={{ fontSize: '14px', fontWeight: '500' }}>Costo de repuestos (Neto)</label>
+            <input
+              type="number"
+              name="repuestos"
+              value={formulario.repuestos}
+              onChange={manejarCambio}
+              placeholder="Ej: 35000"
+              style={inputStyle}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '14px', fontWeight: '500' }}>Otros costos (Neto)</label>
+            <input
+              type="number"
+              name="otros"
+              value={formulario.otros}
+              onChange={manejarCambio}
+              placeholder="Ej: 8000"
+              style={inputStyle}
             />
           </div>
         </div>
-        
-        {cargando ? (
-          <p style={{ color: '#64748b' }}>Cargando cotizaciones...</p>
-        ) : (
-          <>
-            <div className="table-responsive">
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', marginBottom: '24px' }}>
-                <thead>
-                  <tr style={{ borderBottom: '2px solid #f1f5f9', color: '#64748b', fontSize: '14px' }}>
-                    <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Nº</th>
-                    <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Patente</th>
-                    <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Cliente</th>
-                    <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '30%' }}>Detalle</th>
-                    <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Total</th>
-                    <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Estado</th>
-                    <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '120px' }}>Acciones</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paginadas.length > 0 ? paginadas.map((coti) => {
+
+        <div style={{ marginBottom: '24px' }}>
+          <label style={{ fontSize: '14px', fontWeight: '500' }}>
+            Detalle adicional de la cotización
+          </label>
+          <textarea
+            name="detalle"
+            value={formulario.detalle}
+            onChange={manejarCambio}
+            rows="4"
+            placeholder="Ej: Se considera cambio de pastillas delanteras..."
+            style={{ ...inputStyle, resize: 'vertical' }}
+          />
+        </div>
+
+        <div
+          className="total-box"
+          style={{
+            backgroundColor: 'rgba(148, 163, 184, 0.08)',
+            padding: '20px',
+            borderRadius: '8px',
+            border: '1px solid var(--border-color)',
+            marginBottom: '24px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '12px'
+          }}
+        >
+          <div>
+            <h4 style={{ margin: '0 0 8px 0', fontSize: '14px', color: 'var(--text-muted)' }}>
+              Total estimado (IVA Incluido)
+            </h4>
+            <p style={{ margin: 0, fontSize: '32px', fontWeight: 'bold', color: 'var(--text-main)' }}>
+              ${totalEstimado.toLocaleString('es-CL')}
+            </p>
+          </div>
+          {totalEstimado > 0 && (
+            <div style={{ textAlign: 'right', color: 'var(--text-muted)', fontSize: '14px' }}>
+              <div>Neto: ${neto.toLocaleString('es-CL')}</div>
+              <div>IVA: ${iva.toLocaleString('es-CL')}</div>
+            </div>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          style={{
+            backgroundColor: '#2563eb',
+            color: 'white',
+            border: 'none',
+            padding: '10px 24px',
+            borderRadius: '6px',
+            fontWeight: '500',
+            cursor: 'pointer'
+          }}
+        >
+          Guardar cotización
+        </button>
+      </form>
+    </div>
+  )
+
+  const renderTablaCotizaciones = (conFiltrosEstado = false) => (
+    <div
+      style={{
+        backgroundColor: 'var(--bg-card)',
+        padding: '24px',
+        borderRadius: '12px',
+        boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
+        border: '1px solid var(--border-color)'
+      }}
+    >
+      <div className="header-flex" style={{ marginBottom: conFiltrosEstado ? '18px' : '24px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <h3 style={{ margin: 0, fontSize: '18px', color: 'var(--text-main)' }}>
+            {conFiltrosEstado ? 'Todas las cotizaciones' : 'Cotizaciones registradas'}
+          </h3>
+          <span
+            style={{
+              backgroundColor: '#eff6ff',
+              color: '#1d4ed8',
+              padding: '4px 10px',
+              borderRadius: '999px',
+              fontSize: '12px',
+              fontWeight: '600'
+            }}
+          >
+            {filtradas.length} {filtradas.length === 1 ? 'resultado' : 'resultados'}
+          </span>
+        </div>
+        <div className="search-box">
+          <input
+            type="text"
+            placeholder="Buscar patente o cliente..."
+            value={busqueda}
+            onChange={(e) => {
+              setBusqueda(e.target.value)
+              setPaginaActual(1)
+            }}
+            style={{ ...inputStyle, marginTop: 0, borderColor: '#38bdf8' }}
+          />
+        </div>
+      </div>
+
+      {conFiltrosEstado && (
+        <div
+          style={{
+            display: 'flex',
+            gap: '8px',
+            flexWrap: 'wrap',
+            marginBottom: '22px',
+            paddingBottom: '16px',
+            borderBottom: '1px solid var(--border-color)'
+          }}
+        >
+          {ESTADOS_COTIZACION.map((est) => {
+            const activo = filtroEstado === est.id
+            const cantidad = cotizaciones.filter((c) => coincideFiltroEstado(c.estado, est.id)).length
+
+            return (
+              <button
+                key={est.id}
+                type="button"
+                onClick={() => {
+                  setFiltroEstado(est.id)
+                  setPaginaActual(1)
+                }}
+                style={{
+                  padding: '7px 14px',
+                  borderRadius: '999px',
+                  border: activo ? '1px solid #2563eb' : '1px solid var(--border-color)',
+                  backgroundColor: activo ? '#2563eb' : 'transparent',
+                  color: activo ? '#ffffff' : 'var(--text-main)',
+                  fontSize: '13px',
+                  fontWeight: '600',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                <span>{est.label}</span>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    padding: '1px 7px',
+                    borderRadius: '999px',
+                    backgroundColor: activo ? 'rgba(255,255,255,0.2)' : 'rgba(148,163,184,0.18)',
+                    color: activo ? '#ffffff' : 'var(--text-muted)'
+                  }}
+                >
+                  {cantidad}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {cargando ? (
+        <p style={{ color: 'var(--text-muted)' }}>Cargando cotizaciones...</p>
+      ) : (
+        <>
+          <div className="table-responsive">
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', marginBottom: '24px' }}>
+              <thead>
+                <tr style={{ borderBottom: '2px solid var(--border-color)', color: 'var(--text-muted)', fontSize: '14px' }}>
+                  <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Nº</th>
+                  <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Patente</th>
+                  <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Cliente</th>
+                  <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '30%' }}>Detalle</th>
+                  <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Total</th>
+                  <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Estado</th>
+                  <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '120px' }}>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginadas.length > 0 ? (
+                  paginadas.map((coti) => {
                     const colores = obtenerColorEstado(coti.estado)
                     return (
-                      <tr key={coti.id_cotizacion} style={{ borderBottom: '1px solid #f1f5f9', fontSize: '14px', color: '#1e293b' }}>
+                      <tr key={coti.id_cotizacion} style={{ borderBottom: '1px solid var(--border-color)', fontSize: '14px' }}>
                         <td style={{ padding: '16px 8px', fontWeight: '500' }}>#{coti.id_cotizacion}</td>
                         <td style={{ padding: '16px 8px', fontWeight: '600' }}>{coti.patente}</td>
                         <td style={{ padding: '16px 8px' }}>{coti.nombre_cliente}</td>
                         <td style={{ padding: '16px 8px' }}>{coti.detalle}</td>
                         <td style={{ padding: '16px 8px', fontWeight: '600' }}>{formatearDinero(coti.total)}</td>
-                        
-                        {/* SELECT CAMUFLADO (Se cambia con 1 solo clic) */}
+
                         <td style={{ padding: '16px 8px' }}>
-                          <select 
-                            value={coti.estado}
+                          <select
+                            value={coti.estado || 'Borrador'}
                             onChange={(e) => cambiarEstadoRapido(coti, e.target.value)}
                             title="Haz clic para cambiar estado"
-                            style={{ 
-                              backgroundColor: colores.bg, 
-                              color: colores.text, 
-                              padding: '4px 8px', 
-                              borderRadius: '20px', 
+                            style={{
+                              backgroundColor: colores.bg,
+                              color: colores.text,
+                              padding: '4px 8px',
+                              borderRadius: '20px',
                               border: 'none',
-                              fontSize: '12px', 
-                              fontWeight: '700', 
+                              fontSize: '12px',
+                              fontWeight: '700',
                               cursor: 'pointer',
                               outline: 'none'
                             }}
                           >
+                            <option value="Borrador">Borrador</option>
                             <option value="Emitida">Emitida</option>
                             <option value="Aprobada">Aprobada</option>
                             <option value="Rechazada">Rechazada</option>
                           </select>
                         </td>
-                        
-                        {/* BOTONES PEQUEÑOS Y SIN EMOJIS */}
+
                         <td style={{ padding: '16px 8px' }}>
                           <div style={{ display: 'flex', gap: '6px' }}>
-                            <button onClick={() => generarPDF(coti)} title="Generar PDF" style={{ backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '4px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}>
+                            <button
+                              type="button"
+                              onClick={() => generarPDF(coti)}
+                              title="Generar PDF"
+                              style={{ backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '4px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}
+                            >
                               PDF
                             </button>
-                            <button onClick={() => enviarPorCorreo(coti)} title="Enviar por correo" style={{ backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '8px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}>
+                            <button
+                              type="button"
+                              onClick={() => enviarPorCorreo(coti)}
+                              title="Enviar por correo"
+                              style={{ backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '8px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}
+                            >
                               Email
                             </button>
                           </div>
                         </td>
                       </tr>
                     )
-                  }) : <tr><td colSpan="7" style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}>No se encontraron cotizaciones.</td></tr>}
-                </tbody>
-              </table>
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan="7" style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                      No se encontraron cotizaciones.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {totalPaginas > 1 && (
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {Array.from({ length: totalPaginas }, (_, i) => i + 1).map((num) => (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => setPaginaActual(num)}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    border: num === paginaActual ? 'none' : '1px solid var(--border-color)',
+                    backgroundColor: num === paginaActual ? '#2563eb' : 'transparent',
+                    color: num === paginaActual ? 'white' : 'var(--text-main)',
+                    cursor: 'pointer',
+                    fontWeight: '500'
+                  }}
+                >
+                  {num}
+                </button>
+              ))}
             </div>
-            
-            {totalPaginas > 1 && (
-              <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                {Array.from({ length: totalPaginas }, (_, i) => i + 1).map(num => (
-                  <button key={num} onClick={() => setPaginaActual(num)} style={{ padding: '6px 12px', borderRadius: '6px', border: num === paginaActual ? 'none' : '1px solid #cbd5e1', backgroundColor: num === paginaActual ? '#2563eb' : 'white', color: num === paginaActual ? 'white' : '#1e293b', cursor: 'pointer', fontWeight: '500' }}>
-                    {num}
-                  </button>
-                ))}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </>
+          )}
+        </>
+      )}
+    </div>
   )
+
+  if (seccionActiva === 'todas') {
+    return (
+      <>
+        <p style={{ color: 'var(--text-muted)', margin: '0 0 32px 0' }}>
+          Consulta y seguimiento de cotizaciones por estado en AutoAdmin
+        </p>
+        {renderTablaCotizaciones(true)}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <p style={{ color: 'var(--text-muted)', margin: '0 0 32px 0' }}>
+        Creación de cotizaciones para servicios y reparaciones del taller
+      </p>
+      {renderFormularioNueva()}
+      {renderTablaCotizaciones(false)}
+    </>
+  ) 
 }
