@@ -22,6 +22,9 @@
   --text-muted: #94a3b8;
   --border-color: #334155;
   --hover-sidebar: #1e293b;
+
+  /* Barras de desplazamiento, calendarios y selectores en oscuro */
+  color-scheme: dark;
 }
 
 body {
@@ -124,6 +127,11 @@ table,
 
 .table-responsive table {
   min-width: 650px;
+}
+
+/* Tabla que se ajusta al ancho de su tarjeta (sin barra de desplazamiento) */
+.table-responsive.tabla-fluida table {
+  min-width: 0;
 }
 
 .search-patente-form {

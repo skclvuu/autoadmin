@@ -6,7 +6,6 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
-  CheckCircle2,
   ArrowLeft,
   Loader2,
   ShieldCheck,
@@ -16,9 +15,7 @@ import {
   Car,
   Package,
   Bot,
-  ArrowRight,
-  Building2,
-  BellRing
+  ArrowRight
 } from 'lucide-react'
 
 const CLAVE_TEMA = 'temaMenuAutoAdmin'
@@ -168,20 +165,6 @@ const ESTILOS = `
 .lg-marca-movil strong { display: block; font-size: 20px; letter-spacing: -0.4px; line-height: 1.2; }
 .lg-marca-movil span { font-size: 12px; color: var(--secundario); }
 
-.lg-tabs {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
-  padding: 4px; border-radius: 12px;
-  background-color: var(--campo); border: 1px solid var(--borde);
-  margin-bottom: 18px;
-}
-.lg-tab {
-  min-height: 40px; border: none; border-radius: 9px;
-  background: transparent; color: var(--secundario);
-  font-size: 13px; font-weight: 700; cursor: pointer;
-}
-.lg-tab.activa {
-  background-color: #2563eb; color: #ffffff;
-}
 
 .lg-insignia {
   display: inline-flex; align-items: center; gap: 8px;
@@ -224,26 +207,11 @@ const ESTILOS = `
   color: var(--secundario); cursor: pointer;
 }
 
-.lg-check {
-  display: flex; align-items: flex-start; gap: 10px;
-  font-size: 13px; color: var(--secundario); line-height: 1.45; cursor: pointer;
-}
-.lg-check input { margin-top: 2px; accent-color: #2563eb; width: 16px; height: 16px; flex-shrink: 0; }
-
-.lg-error, .lg-exito {
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 12px 14px; border-radius: 12px; margin-bottom: 14px;
-  font-size: 13.5px; line-height: 1.45;
-}
 .lg-error {
   background-color: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.35);
   color: #ef4444;
 }
-.lg-exito {
-  background-color: rgba(5, 150, 105, 0.12); border: 1px solid rgba(5, 150, 105, 0.35);
-  color: #10b981;
-}
-.lg-error svg, .lg-exito svg { flex-shrink: 0; margin-top: 1px; }
+.lg-error svg { flex-shrink: 0; margin-top: 1px; }
 
 .lg-enviar {
   display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -287,15 +255,10 @@ const ESTILOS = `
 
 export default function Login({ onLoginSuccess, onVolver }) {
   const [tema, setTema] = useState(leerTemaInicial)
-  const [modo, setModo] = useState('login') // 'login' | 'registro'
-  const [nombreTaller, setNombreTaller] = useState('')
   const [email, setEmail] = useState('')
-  const [correoStock, setCorreoStock] = useState('')
-  const [mismoCorreoStock, setMismoCorreoStock] = useState(true)
   const [password, setPassword] = useState('')
   const [mostrarClave, setMostrarClave] = useState(false)
   const [error, setError] = useState('')
-  const [exito, setExito] = useState('')
   const [cargando, setCargando] = useState(false)
 
   const colores = TEMAS[tema]
@@ -322,66 +285,16 @@ export default function Login({ onLoginSuccess, onVolver }) {
     guardarTema(nuevo)
   }
 
-  const cambiarModo = (nuevoModo) => {
-    setModo(nuevoModo)
-    setError('')
-    setExito('')
-  }
-
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
-    setExito('')
     setCargando(true)
 
-    const correoLimpio = email.trim()
-    const correoAlertaStock = mismoCorreoStock ? correoLimpio : correoStock.trim()
-
     try {
-      if (modo === 'registro') {
-        if (!nombreTaller.trim()) {
-          throw new Error('Ingresa el nombre de tu taller.')
-        }
-        if (!correoAlertaStock) {
-          throw new Error('Ingresa el correo del taller para las notificaciones semanales de stock.')
-        }
-
-        const response = await fetch('/api/auth/registro', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            nombre_taller: nombreTaller.trim(),
-            email: correoLimpio,
-            correo_stock: correoAlertaStock,
-            notificacion_stock_semanal: true,
-            plan: 'pago',
-            password
-          })
-        })
-
-        const data = await response.json().catch(() => ({}))
-
-        if (!response.ok) {
-          throw new Error(data.error || 'No se pudo crear la cuenta del taller.')
-        }
-
-        if (data.token && data.user) {
-          localStorage.setItem('token', data.token)
-          localStorage.setItem('user', JSON.stringify(data.user))
-          onLoginSuccess(data.user)
-          return
-        }
-
-        setExito('Cuenta creada. Revisa tu correo o inicia sesión con tus credenciales.')
-        setModo('login')
-        setPassword('')
-        return
-      }
-
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: correoLimpio, password })
+        body: JSON.stringify({ email: email.trim(), password })
       })
 
       const data = await response.json().catch(() => ({}))
@@ -439,7 +352,7 @@ export default function Login({ onLoginSuccess, onVolver }) {
 
             <div className="lg-marca-texto">
               <h2>Tu taller mecánico, ordenado y conectado</h2>
-              <p>Contrata el servicio para tu taller, gestiona operaciones y recibe resúmenes semanales de stock.</p>
+              <p>Gestiona las operaciones de tu taller y recibe resúmenes semanales de stock.</p>
 
               <ul className="lg-funciones">
                 {FUNCIONES.map((f) => {
@@ -468,46 +381,16 @@ export default function Login({ onLoginSuccess, onVolver }) {
               </div>
             </div>
 
-            <div className="lg-tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={modo === 'login'}
-                className={`lg-tab ${modo === 'login' ? 'activa' : ''}`}
-                onClick={() => cambiarModo('login')}
-              >
-                Iniciar sesión
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={modo === 'registro'}
-                className={`lg-tab ${modo === 'registro' ? 'activa' : ''}`}
-                onClick={() => cambiarModo('registro')}
-              >
-                Crear cuenta / Plan
-              </button>
-            </div>
-
             <div>
               <div className="lg-insignia">
                 <ShieldCheck size={14} />
-                {modo === 'registro' ? 'Cuenta de pago · Notificación semanal de stock' : 'Acceso para talleres registrados'}
+                Acceso para talleres registrados
               </div>
-              <h1>{modo === 'registro' ? 'Registra tu taller' : 'Bienvenido'}</h1>
+              <h1>Bienvenido</h1>
               <p className="lg-subtitulo">
-                {modo === 'registro'
-                  ? 'Crea tu cuenta y define el correo donde llegará el reporte semanal de inventario.'
-                  : 'Ingresa con tu cuenta para administrar tu taller mecánico.'}
+                Ingresa con tu cuenta para administrar tu taller mecánico.
               </p>
             </div>
-
-            {exito && (
-              <div className="lg-exito" role="status">
-                <CheckCircle2 size={18} />
-                <span>{exito}</span>
-              </div>
-            )}
 
             {error && (
               <div className="lg-error" role="alert">
@@ -517,25 +400,6 @@ export default function Login({ onLoginSuccess, onVolver }) {
             )}
 
             <form className="lg-form" onSubmit={handleSubmit}>
-              {modo === 'registro' && (
-                <div>
-                  <label htmlFor="lg-taller" className="lg-campo-etiqueta">
-                    Nombre del taller
-                  </label>
-                  <div className="lg-campo">
-                    <Building2 size={19} />
-                    <input
-                      id="lg-taller"
-                      type="text"
-                      value={nombreTaller}
-                      onChange={(e) => setNombreTaller(e.target.value)}
-                      placeholder="Ej: Taller Mecánico Central"
-                      required
-                    />
-                  </div>
-                </div>
-              )}
-
               <div>
                 <label htmlFor="lg-email" className="lg-campo-etiqueta">
                   Correo de acceso
@@ -554,38 +418,6 @@ export default function Login({ onLoginSuccess, onVolver }) {
                 </div>
               </div>
 
-              {modo === 'registro' && (
-                <div>
-                  <label className="lg-check">
-                    <input
-                      type="checkbox"
-                      checked={mismoCorreoStock}
-                      onChange={(e) => setMismoCorreoStock(e.target.checked)}
-                    />
-                    <span>Usar este mismo correo para la notificación semanal de stock</span>
-                  </label>
-
-                  {!mismoCorreoStock && (
-                    <div style={{ marginTop: 10 }}>
-                      <label htmlFor="lg-correo-stock" className="lg-campo-etiqueta">
-                        Correo del taller para alerta semanal de stock
-                      </label>
-                      <div className="lg-campo">
-                        <BellRing size={19} />
-                        <input
-                          id="lg-correo-stock"
-                          type="email"
-                          value={correoStock}
-                          onChange={(e) => setCorreoStock(e.target.value)}
-                          placeholder="stock@taller.cl"
-                          required
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
               <div>
                 <label htmlFor="lg-clave" className="lg-campo-etiqueta">
                   Contraseña
@@ -598,8 +430,7 @@ export default function Login({ onLoginSuccess, onVolver }) {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Contraseña"
-                    autoComplete={modo === 'registro' ? 'new-password' : 'current-password'}
-                    minLength={modo === 'registro' ? 6 : undefined}
+                    autoComplete="current-password"
                     required
                   />
                   <button
@@ -617,11 +448,11 @@ export default function Login({ onLoginSuccess, onVolver }) {
                 {cargando ? (
                   <>
                     <Loader2 size={18} className="lg-girar" />
-                    {modo === 'registro' ? 'Creando cuenta…' : 'Ingresando…'}
+                    Ingresando…
                   </>
                 ) : (
                   <>
-                    {modo === 'registro' ? 'Crear cuenta y activar' : 'Ingresar'}
+                    Ingresar
                     <ArrowRight size={18} />
                   </>
                 )}

@@ -1,6 +1,6 @@
 import './authFetch'
 import { useState, useEffect, useRef } from 'react'
-import { AlertTriangle, X } from 'lucide-react'
+import { AlertTriangle, X, Moon, Sun, MessageCircle } from 'lucide-react'
 import MenuInicio from './components/MenuInicio'
 import MenuLateralModulo from './components/MenuLateralModulo'
 import Dashboard from './components/Dashboard'
@@ -66,7 +66,22 @@ function tienePermisoModulo(rol, nombreModulo) {
   return permitidos.includes(nombreModulo)
 }
 
+// Mismo nombre y valores que usa el login/menú de inicio ('claro' | 'oscuro'),
+// así la elección se comparte en toda la aplicación.
+const CLAVE_TEMA = 'temaMenuAutoAdmin'
+
+function leerTemaGuardado() {
+  try {
+    // Sin elección guardada, los módulos se ven en claro (como hasta ahora)
+    return localStorage.getItem(CLAVE_TEMA) === 'oscuro' ? 'oscuro' : 'claro'
+  } catch {
+    return 'claro'
+  }
+}
+
 function App() {
+  const [tema, setTema] = useState(leerTemaGuardado)
+
   const [user, setUser] = useState(() => {
     try {
       const savedUser = localStorage.getItem('user')
@@ -96,6 +111,8 @@ function App() {
 
   const [stockCriticoAlerta, setStockCriticoAlerta] = useState([])
   const [mostrarAlertaStock, setMostrarAlertaStock] = useState(false)
+  const [cerrandoAlertaStock, setCerrandoAlertaStock] = useState(false)
+  const temporizadorAlertaRef = useRef(null)
   const [clienteParaVehiculo, setClienteParaVehiculo] = useState(null)
 
   useEffect(() => {
@@ -228,7 +245,49 @@ function App() {
     verificarStockCritico()
   }, [user])
 
+  // Al entrar a un módulo se vuelve a leer el tema guardado (por si se cambió en el menú de inicio)
+  useEffect(() => {
+    setTema(leerTemaGuardado())
+  }, [vistaActual, user])
+
+  // Las variables de modo oscuro de index.css se activan con data-theme="dark"
+  // solo dentro de los módulos; las páginas públicas y el login llevan su propio tema.
+  useEffect(() => {
+    const raiz = document.documentElement
+    if (user && vistaActual && tema === 'oscuro') {
+      raiz.setAttribute('data-theme', 'dark')
+    } else {
+      raiz.removeAttribute('data-theme')
+    }
+    return () => raiz.removeAttribute('data-theme')
+  }, [tema, user, vistaActual])
+
+  const alternarTema = () => {
+    const nuevo = tema === 'oscuro' ? 'claro' : 'oscuro'
+    setTema(nuevo)
+    try {
+      localStorage.setItem(CLAVE_TEMA, nuevo)
+    } catch {
+      // Ignorar errores de almacenamiento
+    }
+  }
+
+  useEffect(() => () => clearTimeout(temporizadorAlertaRef.current), [])
+
+  // Cierra el aviso de stock con una breve animación de salida
+  const cerrarAlertaStock = () => {
+    if (cerrandoAlertaStock) return
+    setCerrandoAlertaStock(true)
+    clearTimeout(temporizadorAlertaRef.current)
+    temporizadorAlertaRef.current = setTimeout(() => {
+      setMostrarAlertaStock(false)
+      setCerrandoAlertaStock(false)
+    }, 220)
+  }
+
   const handleLogout = () => {
+    clearTimeout(temporizadorAlertaRef.current)
+    setCerrandoAlertaStock(false)
     localStorage.removeItem('token')
     localStorage.removeItem('user')
     localStorage.removeItem('vistaAutoAdmin')
@@ -277,6 +336,11 @@ function App() {
     seleccionarVista('Vehículos')
   }
 
+  // Mismos roles que pueden usar el asistente (ver ChatbotAdministrativo)
+  const puedeUsarChatbot = ['administrador', 'secretaria'].includes(
+    String(user?.rol || '').trim().toLowerCase()
+  )
+
   // ---------- SIN SESIÓN ----------
   if (!user) {
     // Login del personal (se abre desde "Acceso personal")
@@ -323,6 +387,55 @@ function App() {
 
       {/* Contenido del módulo */}
       <main className="main-content" style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', margin: '-18px 0 14px 0' }}>
+        <style>{`@media (max-width: 480px) { .btn-ia-texto { display: none; } }`}</style>
+        {puedeUsarChatbot && (
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event('autoadmin-ia:alternar'))}
+            title="Abrir asistente AutoAdmin IA"
+            aria-label="Abrir asistente AutoAdmin IA"
+            style={{
+              height: '36px',
+              padding: '0 14px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              borderRadius: '10px',
+              border: 'none',
+              backgroundColor: '#2563eb',
+              color: '#ffffff',
+              fontSize: '13px',
+              fontWeight: '700',
+              cursor: 'pointer'
+            }}
+          >
+            <MessageCircle size={17} />
+            <span className="btn-ia-texto">AutoAdmin IA</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={alternarTema}
+          title={tema === 'oscuro' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+          aria-label={tema === 'oscuro' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+          style={{
+            width: '36px',
+            height: '36px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: '10px',
+            border: '1px solid var(--border-color)',
+            backgroundColor: 'var(--bg-card)',
+            color: 'var(--text-muted)',
+            cursor: 'pointer'
+          }}
+        >
+          {tema === 'oscuro' ? <Sun size={18} /> : <Moon size={18} />}
+        </button>
+        </div>
+
         {vistaActual === 'Panel principal' && (
           <Dashboard setVistaActual={seleccionarVista} seccionActiva={opcionLateralActiva} />
         )}
@@ -357,26 +470,47 @@ function App() {
         )}
       </main>
 
-      <ChatbotAdministrativo user={user} />
+      <ChatbotAdministrativo user={user} ocultarBoton />
 
       {/* Notificación flotante (toast) de stock crítico */}
       {mostrarAlertaStock && (
         <div
+          className={`toast-stock${cerrandoAlertaStock ? ' saliendo' : ''}`}
+          role="alert"
           style={{
-            position: 'fixed',
-            top: '24px',
-            right: '24px',
-            width: 'calc(100% - 32px)',
-            maxWidth: '370px',
             backgroundColor: 'var(--bg-card)',
             border: '1px solid #fecaca',
             borderLeft: '4px solid #dc2626',
             borderRadius: '12px',
             padding: '16px',
-            boxShadow: '0 12px 28px rgba(15, 23, 42, 0.18)',
-            zIndex: 1100
+            boxShadow: '0 12px 28px rgba(15, 23, 42, 0.18)'
           }}
         >
+          <style>{`
+            .toast-stock {
+              position: fixed;
+              top: 24px;
+              right: 24px;
+              width: calc(100% - 32px);
+              max-width: 370px;
+              z-index: 1100;
+              animation: toastStockEntra 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+            }
+            .toast-stock.saliendo {
+              animation: toastStockSale 0.22s ease-in both;
+            }
+            @keyframes toastStockEntra {
+              from { opacity: 0; transform: translateX(28px); }
+              to   { opacity: 1; transform: translateX(0); }
+            }
+            @keyframes toastStockSale {
+              from { opacity: 1; transform: translateX(0); }
+              to   { opacity: 0; transform: translateX(28px); }
+            }
+            @media (prefers-reduced-motion: reduce) {
+              .toast-stock, .toast-stock.saliendo { animation: none; }
+            }
+          `}</style>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', marginBottom: '10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <div style={{
@@ -403,7 +537,7 @@ function App() {
             </div>
 
             <button
-              onClick={() => setMostrarAlertaStock(false)}
+              onClick={cerrarAlertaStock}
               aria-label="Cerrar alerta"
               style={{
                 background: 'transparent',
@@ -450,7 +584,7 @@ function App() {
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
             <button
-              onClick={() => setMostrarAlertaStock(false)}
+              onClick={cerrarAlertaStock}
               style={{
                 backgroundColor: 'transparent',
                 border: '1px solid var(--border-color)',
@@ -466,7 +600,7 @@ function App() {
             </button>
             <button
               onClick={() => {
-                setMostrarAlertaStock(false)
+                cerrarAlertaStock()
                 seleccionarVista('Inventario')
               }}
               style={{

@@ -1901,7 +1901,7 @@ function ModalDetalle({
 // COMPONENTE PRINCIPAL
 // ==========================================
 
-export default function ChatbotAdministrativo({ user }) {
+export default function ChatbotAdministrativo({ user, ocultarBoton = false }) {
   const [abierto, setAbierto] = useState(false)
   const [pregunta, setPregunta] = useState('')
   const [cargando, setCargando] = useState(false)
@@ -2218,6 +2218,13 @@ export default function ChatbotAdministrativo({ user }) {
     enviarPregunta(pregunta)
   }
 
+  // Permite abrir/cerrar el chat desde un botón externo (por ejemplo, el de la barra superior)
+  useEffect(() => {
+    const alternar = () => setAbierto((v) => !v)
+    window.addEventListener('autoadmin-ia:alternar', alternar)
+    return () => window.removeEventListener('autoadmin-ia:alternar', alternar)
+  }, [])
+
   if (!autorizado) return null
 
   return (
@@ -2252,11 +2259,11 @@ export default function ChatbotAdministrativo({ user }) {
 
         .autoia-chat {
           position: fixed;
-          right: 16px;
-          bottom: 105px;
+          right: 20px;
+          bottom: 24px;
           z-index: 1201;
-          width: min(440px, calc(100vw - 32px));
-          height: min(620px, calc(100dvh - 130px));
+          width: min(420px, calc(100vw - 32px));
+          height: min(560px, calc(100dvh - 130px));
           display: flex;
           flex-direction: column;
           overflow: hidden;
@@ -2657,9 +2664,9 @@ export default function ChatbotAdministrativo({ user }) {
         @media (max-width: 600px) {
           .autoia-chat {
             right: 8px;
-            bottom: 78px;
+            bottom: 8px;
             width: calc(100vw - 16px);
-            height: calc(100dvh - 100px);
+            height: calc(100dvh - 90px);
           }
 
           .autoia-boton-flotante {
@@ -2691,7 +2698,7 @@ export default function ChatbotAdministrativo({ user }) {
         }
       `}</style>
 
-      {!abierto && (
+      {!abierto && !ocultarBoton && (
         <button
           type="button"
           className="autoia-boton-flotante"

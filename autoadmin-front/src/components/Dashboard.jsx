@@ -1145,7 +1145,7 @@ export default function Dashboard({ setVistaActual, seccionActiva = 'resumen' })
                 </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <span style={{ fontSize: '12px', fontWeight: '600', color: '#2563eb', backgroundColor: '#eff6ff', padding: '4px 10px', borderRadius: '20px' }}>
+                <span style={{ fontSize: '12px', fontWeight: '600', color: '#2563eb', backgroundColor: 'rgba(37, 99, 235, 0.12)', padding: '4px 10px', borderRadius: '20px' }}>
                   {totalOrdenes} totales
                 </span>
                 {setVistaActual && (
@@ -1156,7 +1156,7 @@ export default function Dashboard({ setVistaActual, seccionActiva = 'resumen' })
               </div>
             </div>
 
-            <div className="table-responsive">
+            <div className="table-responsive tabla-fluida">
               <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)', fontSize: '12px', textTransform: 'uppercase' }}>
