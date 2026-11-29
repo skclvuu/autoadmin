@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import VehiculoSelect from './VehiculoSelect'
 
 const ESTADOS_COTIZACION = [
@@ -29,6 +29,13 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
   const [filtroEstado, setFiltroEstado] = useState('Todas')
   const [paginaActual, setPaginaActual] = useState(1)
   const registrosPorPagina = 20
+
+  // Envío de cotizaciones por correo + aviso no invasivo
+  const [enviandoId, setEnviandoId] = useState(null)
+  const [notificacion, setNotificacion] = useState(null)
+  const temporizadorAviso = useRef(null)
+
+  useEffect(() => () => clearTimeout(temporizadorAviso.current), [])
 
   const cargarDatos = async () => {
     try {
@@ -607,26 +614,44 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
     setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
 
+  const mostrarNotificacion = (tipo, texto) => {
+    clearTimeout(temporizadorAviso.current)
+    setNotificacion({ tipo, texto })
+    temporizadorAviso.current = setTimeout(() => setNotificacion(null), 5000)
+  }
+
   const enviarPorCorreo = async (coti) => {
-    const emailPrompt = window.prompt(
-      `Ingrese correo para enviar cotización a ${coti.nombre_cliente}:`,
-      'cliente@ejemplo.com'
-    )
-    if (!emailPrompt) return
+    if (enviandoId) return
+    setEnviandoId(coti.id_cotizacion)
     try {
+      // El servidor usa el correo del cliente registrado en la base de datos
       const res = await fetch(`/api/cotizaciones/${coti.id_cotizacion}/enviar`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: emailPrompt,
-          nombre_cliente: coti.nombre_cliente,
-          detalle: coti.detalle,
-          total: coti.total
-        })
+        method: 'POST'
       })
-      if (res.ok) alert('Cotización enviada exitosamente.')
+      const data = await res.json().catch(() => ({}))
+
+      if (res.ok && data.pdfAdjunto === false) {
+        mostrarNotificacion(
+          'error',
+          `Cotización #${coti.id_cotizacion} enviada a ${data.destinatario || 'el cliente'}, pero no se pudo adjuntar el PDF.`
+        )
+      } else if (res.ok) {
+        mostrarNotificacion(
+          'ok',
+          data.destinatario
+            ? `Cotización #${coti.id_cotizacion} y PDF enviados a ${data.destinatario}`
+            : `Cotización #${coti.id_cotizacion} y PDF enviados por correo`
+        )
+      } else {
+        mostrarNotificacion(
+          'error',
+          data.error || 'No se pudo enviar la cotización por correo.'
+        )
+      }
     } catch {
-      alert('Error al enviar correo.')
+      mostrarNotificacion('error', 'No se pudo conectar con el servidor para enviar el correo.')
+    } finally {
+      setEnviandoId(null)
     }
   }
 
@@ -1004,10 +1029,11 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
                             <button
                               type="button"
                               onClick={() => enviarPorCorreo(coti)}
-                              title="Enviar por correo"
-                              style={{ backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '8px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}
+                              disabled={enviandoId === coti.id_cotizacion}
+                              title="Enviar por correo al cliente"
+                              style={{ backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '8px 10px', borderRadius: '4px', cursor: enviandoId === coti.id_cotizacion ? 'wait' : 'pointer', opacity: enviandoId === coti.id_cotizacion ? 0.7 : 1, fontSize: '11px', fontWeight: 'bold' }}
                             >
-                              Email
+                              {enviandoId === coti.id_cotizacion ? 'Enviando…' : 'Email'}
                             </button>
                           </div>
                         </td>
@@ -1052,9 +1078,45 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
     </div>
   )
 
+  const avisoFlotante = notificacion && (
+    <div
+      role="status"
+      aria-live="polite"
+      style={{
+        position: 'fixed',
+        right: '24px',
+        bottom: '24px',
+        zIndex: 1000,
+        maxWidth: '380px',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '12px',
+        padding: '12px 16px',
+        borderRadius: '10px',
+        fontSize: '14px',
+        fontWeight: '500',
+        boxShadow: '0 6px 20px rgba(0,0,0,0.18)',
+        backgroundColor: notificacion.tipo === 'ok' ? '#dcfce7' : '#fee2e2',
+        border: `1px solid ${notificacion.tipo === 'ok' ? '#86efac' : '#fca5a5'}`,
+        color: notificacion.tipo === 'ok' ? '#166534' : '#991b1b'
+      }}
+    >
+      <span style={{ flex: 1 }}>{notificacion.texto}</span>
+      <button
+        type="button"
+        onClick={() => setNotificacion(null)}
+        aria-label="Cerrar aviso"
+        style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '16px', lineHeight: 1 }}
+      >
+        ×
+      </button>
+    </div>
+  )
+
   if (seccionActiva === 'todas') {
     return (
       <>
+        {avisoFlotante}
         <p style={{ color: 'var(--text-muted)', margin: '0 0 32px 0' }}>
           Consulta y seguimiento de cotizaciones por estado en AutoAdmin
         </p>
@@ -1070,6 +1132,7 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
       </p>
       {renderFormularioNueva()}
       {renderTablaCotizaciones(false)}
+      {avisoFlotante}
     </>
   )
 }

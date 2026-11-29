@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
+  CheckCircle2,
   ArrowLeft,
   Loader2,
   ShieldCheck,
@@ -15,10 +16,11 @@ import {
   Car,
   Package,
   Bot,
-  ArrowRight
+  ArrowRight,
+  Building2,
+  BellRing
 } from 'lucide-react'
 
-// Misma clave que MenuInicio y la página pública: el tema se mantiene en todo el sistema
 const CLAVE_TEMA = 'temaMenuAutoAdmin'
 
 const TEMAS = {
@@ -53,9 +55,9 @@ const TEMAS = {
 }
 
 const FUNCIONES = [
-  { texto: 'Órdenes de trabajo y seguimiento', icono: ClipboardList },
-  { texto: 'Clientes y vehículos', icono: Car },
-  { texto: 'Inventario y cotizaciones', icono: Package },
+  { texto: 'Órdenes de trabajo y seguimiento por patente', icono: ClipboardList },
+  { texto: 'Clientes y vehículos por taller', icono: Car },
+  { texto: 'Control de stock y alertas semanales por correo', icono: Package },
   { texto: 'Asistente administrativo con IA', icono: Bot }
 ]
 
@@ -93,7 +95,6 @@ const ESTILOS = `
 .lg-root *, .lg-root *::before, .lg-root *::after { box-sizing: border-box; }
 .lg-root button, .lg-root input { font-family: inherit; -webkit-tap-highlight-color: transparent; }
 
-/* ---------- Barra superior ---------- */
 .lg-top {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 16px clamp(14px, 4vw, 40px);
@@ -108,7 +109,6 @@ const ESTILOS = `
 .lg-volver svg { color: #2563eb; }
 .lg-icono-btn { width: 44px; background-color: var(--boton); color: var(--secundario); }
 
-/* ---------- Contenido ---------- */
 .lg-centro {
   flex: 1;
   display: flex; align-items: center; justify-content: center;
@@ -124,7 +124,6 @@ const ESTILOS = `
   overflow: hidden;
 }
 
-/* Panel de marca (solo pantallas amplias) */
 .lg-marca {
   display: none;
   position: relative; overflow: hidden;
@@ -163,31 +162,42 @@ const ESTILOS = `
   display: flex; align-items: center; justify-content: center;
 }
 
-/* ---------- Formulario ---------- */
 .lg-form-panel { padding: clamp(26px, 5vw, 44px) clamp(20px, 5vw, 40px); }
-.lg-marca-movil { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+.lg-marca-movil { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
 .lg-marca-movil .lg-logo { background-color: #2563eb; border: none; box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35); width: 44px; height: 44px; }
 .lg-marca-movil strong { display: block; font-size: 20px; letter-spacing: -0.4px; line-height: 1.2; }
 .lg-marca-movil span { font-size: 12px; color: var(--secundario); }
+
+.lg-tabs {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  padding: 4px; border-radius: 12px;
+  background-color: var(--campo); border: 1px solid var(--borde);
+  margin-bottom: 18px;
+}
+.lg-tab {
+  min-height: 40px; border: none; border-radius: 9px;
+  background: transparent; color: var(--secundario);
+  font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.lg-tab.activa {
+  background-color: #2563eb; color: #ffffff;
+}
 
 .lg-insignia {
   display: inline-flex; align-items: center; gap: 8px;
   background-color: var(--insignia-fondo); border: 1px solid var(--insignia-borde);
   color: var(--insignia-texto);
   padding: 6px 12px; border-radius: 999px;
-  font-size: 12px; font-weight: 600; margin-bottom: 14px;
+  font-size: 12px; font-weight: 600; margin-bottom: 12px;
 }
-.lg-form-panel h1 { margin: 0 0 8px; font-size: clamp(26px, 5vw, 32px); font-weight: 800; letter-spacing: -0.6px; line-height: 1.15; }
-.lg-subtitulo { margin: 0 0 26px; color: var(--secundario); font-size: 14px; line-height: 1.55; }
+.lg-form-panel h1 { margin: 0 0 8px; font-size: clamp(24px, 5vw, 30px); font-weight: 800; letter-spacing: -0.6px; line-height: 1.15; }
+.lg-subtitulo { margin: 0 0 20px; color: var(--secundario); font-size: 14px; line-height: 1.55; }
 
-.lg-form { display: grid; gap: 18px; }
-.lg-sr {
-  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
-  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
-}
+.lg-form { display: grid; gap: 14px; }
+.lg-campo-etiqueta { display: block; font-size: 12px; font-weight: 600; color: var(--secundario); margin-bottom: 6px; }
 .lg-campo {
   display: flex; align-items: center; gap: 10px;
-  min-height: 52px; padding: 0 14px;
+  min-height: 50px; padding: 0 14px;
   background-color: var(--campo); border: 1px solid var(--borde);
   border-radius: 12px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
@@ -203,7 +213,6 @@ const ESTILOS = `
   color: var(--texto); font-size: 15px;
 }
 .lg-campo input::placeholder { color: var(--secundario); opacity: 1; }
-/* evita el fondo amarillo/azul del autocompletado del navegador */
 .lg-campo input:-webkit-autofill {
   -webkit-text-fill-color: var(--texto);
   transition: background-color 9999s ease-out 0s;
@@ -215,17 +224,30 @@ const ESTILOS = `
   color: var(--secundario); cursor: pointer;
 }
 
-.lg-error {
+.lg-check {
   display: flex; align-items: flex-start; gap: 10px;
-  padding: 12px 14px; border-radius: 12px; margin-bottom: 18px;
-  background-color: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #ef4444; font-size: 14px; line-height: 1.45;
+  font-size: 13px; color: var(--secundario); line-height: 1.45; cursor: pointer;
 }
-.lg-error svg { flex-shrink: 0; margin-top: 1px; }
+.lg-check input { margin-top: 2px; accent-color: #2563eb; width: 16px; height: 16px; flex-shrink: 0; }
+
+.lg-error, .lg-exito {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 14px; border-radius: 12px; margin-bottom: 14px;
+  font-size: 13.5px; line-height: 1.45;
+}
+.lg-error {
+  background-color: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #ef4444;
+}
+.lg-exito {
+  background-color: rgba(5, 150, 105, 0.12); border: 1px solid rgba(5, 150, 105, 0.35);
+  color: #10b981;
+}
+.lg-error svg, .lg-exito svg { flex-shrink: 0; margin-top: 1px; }
 
 .lg-enviar {
   display: flex; align-items: center; justify-content: center; gap: 8px;
-  width: 100%; min-height: 52px; margin-top: 6px;
+  width: 100%; min-height: 52px; margin-top: 4px;
   border: none; border-radius: 12px;
   background-color: #2563eb; color: #ffffff;
   font-size: 15px; font-weight: 700; cursor: pointer;
@@ -237,7 +259,7 @@ const ESTILOS = `
 
 .lg-nota {
   display: flex; align-items: center; justify-content: center; gap: 8px;
-  margin: 22px 0 0; color: var(--secundario); font-size: 12px; text-align: center; line-height: 1.5;
+  margin: 18px 0 0; color: var(--secundario); font-size: 12px; text-align: center; line-height: 1.5;
 }
 .lg-nota svg { flex-shrink: 0; color: #059669; }
 
@@ -250,16 +272,11 @@ const ESTILOS = `
   .lg-ojo:hover { color: var(--texto); background-color: var(--boton); }
 }
 
-/* Escritorio: dos paneles */
 @media (min-width: 900px) {
   .lg-card { max-width: 980px; grid-template-columns: 1.05fr 1fr; }
   .lg-marca { display: flex; }
   .lg-marca-movil { display: none; }
   .lg-form-panel { display: flex; flex-direction: column; justify-content: center; }
-}
-
-@media (max-height: 640px) and (orientation: landscape) {
-  .lg-top { padding-block: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -270,10 +287,15 @@ const ESTILOS = `
 
 export default function Login({ onLoginSuccess, onVolver }) {
   const [tema, setTema] = useState(leerTemaInicial)
+  const [modo, setModo] = useState('login') // 'login' | 'registro'
+  const [nombreTaller, setNombreTaller] = useState('')
   const [email, setEmail] = useState('')
+  const [correoStock, setCorreoStock] = useState('')
+  const [mismoCorreoStock, setMismoCorreoStock] = useState(true)
   const [password, setPassword] = useState('')
   const [mostrarClave, setMostrarClave] = useState(false)
   const [error, setError] = useState('')
+  const [exito, setExito] = useState('')
   const [cargando, setCargando] = useState(false)
 
   const colores = TEMAS[tema]
@@ -300,16 +322,66 @@ export default function Login({ onLoginSuccess, onVolver }) {
     guardarTema(nuevo)
   }
 
+  const cambiarModo = (nuevoModo) => {
+    setModo(nuevoModo)
+    setError('')
+    setExito('')
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+    setExito('')
     setCargando(true)
 
+    const correoLimpio = email.trim()
+    const correoAlertaStock = mismoCorreoStock ? correoLimpio : correoStock.trim()
+
     try {
+      if (modo === 'registro') {
+        if (!nombreTaller.trim()) {
+          throw new Error('Ingresa el nombre de tu taller.')
+        }
+        if (!correoAlertaStock) {
+          throw new Error('Ingresa el correo del taller para las notificaciones semanales de stock.')
+        }
+
+        const response = await fetch('/api/auth/registro', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nombre_taller: nombreTaller.trim(),
+            email: correoLimpio,
+            correo_stock: correoAlertaStock,
+            notificacion_stock_semanal: true,
+            plan: 'pago',
+            password
+          })
+        })
+
+        const data = await response.json().catch(() => ({}))
+
+        if (!response.ok) {
+          throw new Error(data.error || 'No se pudo crear la cuenta del taller.')
+        }
+
+        if (data.token && data.user) {
+          localStorage.setItem('token', data.token)
+          localStorage.setItem('user', JSON.stringify(data.user))
+          onLoginSuccess(data.user)
+          return
+        }
+
+        setExito('Cuenta creada. Revisa tu correo o inicia sesión con tus credenciales.')
+        setModo('login')
+        setPassword('')
+        return
+      }
+
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password })
+        body: JSON.stringify({ email: correoLimpio, password })
       })
 
       const data = await response.json().catch(() => ({}))
@@ -322,7 +394,7 @@ export default function Login({ onLoginSuccess, onVolver }) {
       localStorage.setItem('user', JSON.stringify(data.user))
       onLoginSuccess(data.user)
     } catch (err) {
-      setError(err.message || 'No se pudo iniciar sesión. Intenta nuevamente.')
+      setError(err.message || 'Ocurrió un error al procesar la solicitud.')
     } finally {
       setCargando(false)
     }
@@ -332,7 +404,6 @@ export default function Login({ onLoginSuccess, onVolver }) {
     <div className="lg-root" style={variablesTema}>
       <style>{ESTILOS}</style>
 
-      {/* BARRA SUPERIOR */}
       <div className="lg-top">
         {onVolver ? (
           <button type="button" className="lg-volver" onClick={onVolver}>
@@ -355,7 +426,6 @@ export default function Login({ onLoginSuccess, onVolver }) {
 
       <div className="lg-centro">
         <div className="lg-card">
-          {/* PANEL DE MARCA */}
           <aside className="lg-marca" aria-hidden="true">
             <div className="lg-marca-logo">
               <div className="lg-logo">
@@ -363,13 +433,13 @@ export default function Login({ onLoginSuccess, onVolver }) {
               </div>
               <div>
                 <strong>AutoAdmin</strong>
-                <span>Gestión Integral de Talleres Mecánicos</span>
+                <span>Plataforma de Gestión para Talleres Mecánicos</span>
               </div>
             </div>
 
             <div className="lg-marca-texto">
-              <h2>Control total de tu taller mecánico</h2>
-              <p>Todo lo que necesitas para administrar el día a día, en un solo lugar.</p>
+              <h2>Tu taller mecánico, ordenado y conectado</h2>
+              <p>Contrata el servicio para tu taller, gestiona operaciones y recibe resúmenes semanales de stock.</p>
 
               <ul className="lg-funciones">
                 {FUNCIONES.map((f) => {
@@ -387,7 +457,6 @@ export default function Login({ onLoginSuccess, onVolver }) {
             </div>
           </aside>
 
-          {/* FORMULARIO */}
           <section className="lg-form-panel">
             <div className="lg-marca-movil">
               <div className="lg-logo">
@@ -395,20 +464,50 @@ export default function Login({ onLoginSuccess, onVolver }) {
               </div>
               <div>
                 <strong>AutoAdmin</strong>
-                <span>Gestión Integral de Talleres Mecánicos</span>
+                <span>Plataforma para Talleres Mecánicos</span>
               </div>
+            </div>
+
+            <div className="lg-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={modo === 'login'}
+                className={`lg-tab ${modo === 'login' ? 'activa' : ''}`}
+                onClick={() => cambiarModo('login')}
+              >
+                Iniciar sesión
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={modo === 'registro'}
+                className={`lg-tab ${modo === 'registro' ? 'activa' : ''}`}
+                onClick={() => cambiarModo('registro')}
+              >
+                Crear cuenta / Plan
+              </button>
             </div>
 
             <div>
               <div className="lg-insignia">
                 <ShieldCheck size={14} />
-                Acceso para personal autorizado
+                {modo === 'registro' ? 'Cuenta de pago · Notificación semanal de stock' : 'Acceso para talleres registrados'}
               </div>
-              <h1>Bienvenido</h1>
+              <h1>{modo === 'registro' ? 'Registra tu taller' : 'Bienvenido'}</h1>
               <p className="lg-subtitulo">
-                Inicia sesión con tu cuenta para entrar al panel de gestión del taller.
+                {modo === 'registro'
+                  ? 'Crea tu cuenta y define el correo donde llegará el reporte semanal de inventario.'
+                  : 'Ingresa con tu cuenta para administrar tu taller mecánico.'}
               </p>
             </div>
+
+            {exito && (
+              <div className="lg-exito" role="status">
+                <CheckCircle2 size={18} />
+                <span>{exito}</span>
+              </div>
+            )}
 
             {error && (
               <div className="lg-error" role="alert">
@@ -418,8 +517,29 @@ export default function Login({ onLoginSuccess, onVolver }) {
             )}
 
             <form className="lg-form" onSubmit={handleSubmit}>
-              <div className="lg-grupo">
-                <label htmlFor="lg-email" className="lg-sr">Correo electrónico</label>
+              {modo === 'registro' && (
+                <div>
+                  <label htmlFor="lg-taller" className="lg-campo-etiqueta">
+                    Nombre del taller
+                  </label>
+                  <div className="lg-campo">
+                    <Building2 size={19} />
+                    <input
+                      id="lg-taller"
+                      type="text"
+                      value={nombreTaller}
+                      onChange={(e) => setNombreTaller(e.target.value)}
+                      placeholder="Ej: Taller Mecánico Central"
+                      required
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="lg-email" className="lg-campo-etiqueta">
+                  Correo de acceso
+                </label>
                 <div className="lg-campo">
                   <Mail size={19} />
                   <input
@@ -429,14 +549,47 @@ export default function Login({ onLoginSuccess, onVolver }) {
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="Correo electrónico"
                     autoComplete="username"
-                    autoFocus
                     required
                   />
                 </div>
               </div>
 
-              <div className="lg-grupo">
-                <label htmlFor="lg-clave" className="lg-sr">Contraseña</label>
+              {modo === 'registro' && (
+                <div>
+                  <label className="lg-check">
+                    <input
+                      type="checkbox"
+                      checked={mismoCorreoStock}
+                      onChange={(e) => setMismoCorreoStock(e.target.checked)}
+                    />
+                    <span>Usar este mismo correo para la notificación semanal de stock</span>
+                  </label>
+
+                  {!mismoCorreoStock && (
+                    <div style={{ marginTop: 10 }}>
+                      <label htmlFor="lg-correo-stock" className="lg-campo-etiqueta">
+                        Correo del taller para alerta semanal de stock
+                      </label>
+                      <div className="lg-campo">
+                        <BellRing size={19} />
+                        <input
+                          id="lg-correo-stock"
+                          type="email"
+                          value={correoStock}
+                          onChange={(e) => setCorreoStock(e.target.value)}
+                          placeholder="stock@taller.cl"
+                          required
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="lg-clave" className="lg-campo-etiqueta">
+                  Contraseña
+                </label>
                 <div className="lg-campo">
                   <Lock size={19} />
                   <input
@@ -445,7 +598,8 @@ export default function Login({ onLoginSuccess, onVolver }) {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Contraseña"
-                    autoComplete="current-password"
+                    autoComplete={modo === 'registro' ? 'new-password' : 'current-password'}
+                    minLength={modo === 'registro' ? 6 : undefined}
                     required
                   />
                   <button
@@ -463,11 +617,11 @@ export default function Login({ onLoginSuccess, onVolver }) {
                 {cargando ? (
                   <>
                     <Loader2 size={18} className="lg-girar" />
-                    Ingresando…
+                    {modo === 'registro' ? 'Creando cuenta…' : 'Ingresando…'}
                   </>
                 ) : (
                   <>
-                    Ingresar
+                    {modo === 'registro' ? 'Crear cuenta y activar' : 'Ingresar'}
                     <ArrowRight size={18} />
                   </>
                 )}
@@ -476,7 +630,7 @@ export default function Login({ onLoginSuccess, onVolver }) {
 
             <p className="lg-nota">
               <ShieldCheck size={15} />
-              AutoAdmin © 2026 · Sistema de Gestión de Taller Mecánico
+              AutoAdmin © 2026 · Plataforma de Gestión para Talleres Mecánicos
             </p>
           </section>
         </div>

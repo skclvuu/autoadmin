@@ -96,6 +96,7 @@ function App() {
 
   const [stockCriticoAlerta, setStockCriticoAlerta] = useState([])
   const [mostrarAlertaStock, setMostrarAlertaStock] = useState(false)
+  const [clienteParaVehiculo, setClienteParaVehiculo] = useState(null)
 
   useEffect(() => {
     if (!user) {
@@ -270,6 +271,12 @@ function App() {
     }
   }
 
+  // Desde Clientes: ir a Vehículos con el cliente recién guardado ya elegido
+  const irAVehiculosConCliente = (cliente) => {
+    setClienteParaVehiculo(cliente?.id_cliente ?? null)
+    seleccionarVista('Vehículos')
+  }
+
   // ---------- SIN SESIÓN ----------
   if (!user) {
     // Login del personal (se abre desde "Acceso personal")
@@ -319,8 +326,19 @@ function App() {
         {vistaActual === 'Panel principal' && (
           <Dashboard setVistaActual={seleccionarVista} seccionActiva={opcionLateralActiva} />
         )}
-        {vistaActual === 'Clientes' && <Clientes seccionActiva={opcionLateralActiva} />}
-        {vistaActual === 'Vehículos' && <Vehiculos seccionActiva={opcionLateralActiva} />}
+        {vistaActual === 'Clientes' && (
+          <Clientes
+            seccionActiva={opcionLateralActiva}
+            onIrAVehiculos={irAVehiculosConCliente}
+          />
+        )}
+        {vistaActual === 'Vehículos' && (
+          <Vehiculos
+            seccionActiva={opcionLateralActiva}
+            clienteInicialId={clienteParaVehiculo}
+            onClienteInicialUsado={() => setClienteParaVehiculo(null)}
+          />
+        )}
         {vistaActual === 'Órdenes de trabajo' && (
           <OrdenesTrabajo seccionActiva={opcionLateralActiva} />
         )}

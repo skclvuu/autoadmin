@@ -6,8 +6,37 @@ import {
   UserCheck,
   UserX,
   History,
-  Search
+  Search,
+  KeyRound,
+  Copy,
+  Check
 } from 'lucide-react'
+
+const ROLES_CON_CLAVE_AUTO = ['recepcion', 'recepción']
+
+function generarClaveSimple() {
+  const letras = 'abcdefghjkmnpqrstuvwxyz'
+  const digitos = '23456789'
+
+  let parte = 'Rec'
+  for (let i = 0; i < 3; i++) {
+    parte += digitos[Math.floor(Math.random() * digitos.length)]
+  }
+  for (let i = 0; i < 2; i++) {
+    parte += letras[Math.floor(Math.random() * letras.length)]
+  }
+
+  return parte
+}
+
+function requiereClaveAutomatica(acceso) {
+  const normalizado = String(acceso || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+  return ROLES_CON_CLAVE_AUTO.includes(normalizado)
+}
 
 export default function Trabajadores({ seccionActiva = 'registrados' }) {
   const [trabajadores, setTrabajadores] = useState([])
@@ -15,6 +44,8 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
   const [historialEventos, setHistorialEventos] = useState([])
   const [cargando, setCargando] = useState(true)
   const [avisoError, setAvisoError] = useState('')
+  const [credencialGenerada, setCredencialGenerada] = useState(null)
+  const [copiado, setCopiado] = useState(false)
 
   const [busqueda, setBusqueda] = useState('')
   const [trabajadorSeleccionadoId, setTrabajadorSeleccionadoId] = useState('')
@@ -27,7 +58,8 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
     cargo: 'Mecánico',
     correo: '',
     estado: 'Activo',
-    acceso: 'Mecánico'
+    acceso: 'Mecánico',
+    password: ''
   })
   const [guardando, setGuardando] = useState(false)
 
@@ -88,28 +120,52 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
 
   const abrirNuevo = () => {
     setEditandoId(null)
+    setCredencialGenerada(null)
+    setCopiado(false)
     setForm({
       nombre: '',
       rut: '',
       cargo: 'Mecánico',
       correo: '',
       estado: 'Activo',
-      acceso: 'Mecánico'
+      acceso: 'Mecánico',
+      password: ''
     })
     setMostrarModal(true)
   }
 
   const abrirEditar = (t) => {
     setEditandoId(t.id_mecanico ?? t.id_trabajador ?? t.id)
+    setCredencialGenerada(null)
+    setCopiado(false)
     setForm({
       nombre: t.nombre || '',
       rut: t.rut || '',
       cargo: t.cargo || 'Mecánico',
       correo: t.correo || '',
       estado: t.estado || (t.activo === false ? 'Inactivo' : 'Activo'),
-      acceso: t.acceso || 'Mecánico'
+      acceso: t.acceso || 'Mecánico',
+      password: ''
     })
     setMostrarModal(true)
+  }
+
+  const manejarCambioAcceso = (nuevoAcceso) => {
+    if (!editandoId && requiereClaveAutomatica(nuevoAcceso)) {
+      setForm((prev) => ({
+        ...prev,
+        acceso: nuevoAcceso,
+        cargo: prev.cargo === 'Mecánico' ? 'Recepción' : prev.cargo,
+        password: prev.password || generarClaveSimple()
+      }))
+      return
+    }
+
+    setForm((prev) => ({
+      ...prev,
+      acceso: nuevoAcceso,
+      password: ''
+    }))
   }
 
   const guardarTrabajador = async (e) => {
@@ -119,13 +175,23 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
     setGuardando(true)
     setAvisoError('')
 
+    const claveFinal =
+      !editandoId && requiereClaveAutomatica(form.acceso)
+        ? form.password.trim() || generarClaveSimple()
+        : form.password.trim()
+
+    const payload = {
+      ...form,
+      ...(claveFinal ? { password: claveFinal, clave_temporal: claveFinal } : {})
+    }
+
     try {
       const url = editandoId ? `/api/trabajadores/${editandoId}` : '/api/trabajadores'
       const method = editandoId ? 'PUT' : 'POST'
       const res = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form)
+        body: JSON.stringify(payload)
       })
 
       if (!res.ok) {
@@ -138,6 +204,18 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
         return
       }
 
+      if (!editandoId && claveFinal) {
+        setCredencialGenerada({
+          nombre: form.nombre.trim(),
+          correo: form.correo.trim(),
+          acceso: form.acceso,
+          password: claveFinal
+        })
+        setCopiado(false)
+      } else {
+        setCredencialGenerada(null)
+      }
+
       setMostrarModal(false)
       setEditandoId(null)
       await cargarDatos()
@@ -145,6 +223,17 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
       setAvisoError('No se pudo conectar con el servidor al guardar.')
     } finally {
       setGuardando(false)
+    }
+  }
+
+  const copiarCredencial = async () => {
+    if (!credencialGenerada?.password) return
+    try {
+      await navigator.clipboard.writeText(credencialGenerada.password)
+      setCopiado(true)
+      setTimeout(() => setCopiado(false), 2000)
+    } catch {
+      setCopiado(false)
     }
   }
 
@@ -192,6 +281,8 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
 
   const renderModal = () => {
     if (!mostrarModal) return null
+
+    const usaClaveAuto = !editandoId && requiereClaveAutomatica(form.acceso)
 
     return (
       <div
@@ -298,15 +389,47 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
                 </label>
                 <select
                   value={form.acceso}
-                  onChange={(e) => setForm({ ...form, acceso: e.target.value })}
+                  onChange={(e) => manejarCambioAcceso(e.target.value)}
                   style={inputStyle}
                 >
                   <option value="Administrador">Administrador</option>
                   <option value="Mecánico">Mecánico</option>
-                  <option value="Operador">Operador</option>
-                  <option value="Sin acceso">Sin acceso</option>
+                  <option value="Recepción">Recepción</option>
                 </select>
               </div>
+
+              {usaClaveAuto && (
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={{ fontSize: '13px', fontWeight: '600', display: 'block', marginBottom: '6px' }}>
+                    Contraseña inicial (generada automáticamente)
+                  </label>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input
+                      type="text"
+                      value={form.password}
+                      onChange={(e) => setForm({ ...form, password: e.target.value })}
+                      style={{ ...inputStyle, fontWeight: '600' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, password: generarClaveSimple() }))}
+                      style={{
+                        padding: '0 12px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--border-color)',
+                        backgroundColor: 'transparent',
+                        color: 'var(--text-main)',
+                        fontSize: '12px',
+                        fontWeight: '600',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      Generar otra
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '20px' }}>
@@ -689,6 +812,73 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
           </button>
         </div>
       </div>
+
+      {credencialGenerada && (
+        <div
+          style={{
+            backgroundColor: '#eff6ff',
+            color: '#1e3a8a',
+            border: '1px solid #bfdbfe',
+            padding: '14px 16px',
+            borderRadius: '10px',
+            fontSize: '13px',
+            marginBottom: '20px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '12px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <KeyRound size={17} color="#2563eb" />
+            <span>
+              Contraseña generada para <strong>{credencialGenerada.nombre}</strong> ({credencialGenerada.acceso}):{' '}
+              <strong style={{ fontSize: '14px' }}>{credencialGenerada.password}</strong>
+              {credencialGenerada.correo ? ` · Correo: ${credencialGenerada.correo}` : ''}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={copiarCredencial}
+              style={{
+                backgroundColor: '#2563eb',
+                color: '#ffffff',
+                border: 'none',
+                padding: '6px 12px',
+                borderRadius: '6px',
+                fontSize: '12px',
+                fontWeight: '600',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}
+            >
+              {copiado ? <Check size={14} /> : <Copy size={14} />}
+              <span>{copiado ? 'Copiada' : 'Copiar'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCredencialGenerada(null)}
+              style={{
+                backgroundColor: 'transparent',
+                color: '#1e3a8a',
+                border: '1px solid #93c5fd',
+                padding: '6px 10px',
+                borderRadius: '6px',
+                fontSize: '12px',
+                fontWeight: '600',
+                cursor: 'pointer'
+              }}
+            >
+              Listo
+            </button>
+          </div>
+        </div>
+      )}
 
       {avisoError && (
         <div

@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
 
-export default function Clientes() {
+export default function Clientes({ onIrAVehiculos }) {
   const [clientes, setClientes] = useState([])
   const [vehiculos, setVehiculos] = useState([])
   const [cargando, setCargando] = useState(true)
   const [clienteDetalle, setClienteDetalle] = useState(null)
+  const [clienteRecienGuardado, setClienteRecienGuardado] = useState(null)
 
   const [formulario, setFormulario] = useState({
     rut: '', nombre: '', telefono: '', email: '', direccion: ''
@@ -65,6 +66,12 @@ export default function Clientes() {
         body: JSON.stringify(formulario)
       })
       if (respuesta.ok) {
+        const resultado = await respuesta.json().catch(() => ({}))
+        const creado = resultado?.data || {}
+        setClienteRecienGuardado({
+          ...creado,
+          nombreMostrado: creado.nombre_razon_social || creado.nombre || formulario.nombre
+        })
         setFormulario({ rut: '', nombre: '', telefono: '', email: '', direccion: '' })
         cargarClientes()
       }
@@ -170,6 +177,48 @@ export default function Clientes() {
           <button type="submit" style={{ backgroundColor: '#2563eb', color: 'white', border: 'none', padding: '10px 24px', borderRadius: '6px', fontWeight: '500', cursor: 'pointer' }}>Guardar Cliente</button>
         </form>
       </div>
+
+      {/* Aviso tras guardar + acceso rápido a Vehículos */}
+      {clienteRecienGuardado && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+            backgroundColor: '#dcfce7',
+            border: '1px solid #86efac',
+            color: '#166534',
+            padding: '14px 18px',
+            borderRadius: '10px',
+            marginBottom: '32px',
+            fontSize: '14px'
+          }}
+        >
+          <span>
+            Cliente <strong>{clienteRecienGuardado.nombreMostrado}</strong> guardado correctamente.
+          </span>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            {onIrAVehiculos && (
+              <button
+                type="button"
+                onClick={() => onIrAVehiculos(clienteRecienGuardado)}
+                style={{ backgroundColor: '#16a34a', color: 'white', border: 'none', padding: '8px 16px', borderRadius: '6px', fontWeight: '600', cursor: 'pointer' }}
+              >
+                Agregar vehículo →
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setClienteRecienGuardado(null)}
+              style={{ backgroundColor: 'transparent', color: '#166534', border: '1px solid #86efac', padding: '8px 12px', borderRadius: '6px', fontWeight: '500', cursor: 'pointer' }}
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Tabla Clientes con Buscador */}
       <div style={{ backgroundColor: 'var(--bg-card)', padding: '24px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', border: '1px solid var(--border-color)' }}>

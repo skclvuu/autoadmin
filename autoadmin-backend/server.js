@@ -10,6 +10,8 @@ const nodemailer = require('nodemailer');
 const path = require('path');
 const cron = require('node-cron');
 const authRoutes = require('./routes/authRoutes');
+const bcrypt = require('bcrypt');
+const { generarPdfCotizacion } = require('./pdfCotizacion');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -130,25 +132,62 @@ app.get('/api/trabajadores/historial', soloAdmin, async (req, res) => {
 
 app.post('/api/trabajadores', soloAdmin, async (req, res) => {
   try {
-    const { nombre, rut, cargo, correo, acceso, estado, activo } = req.body;
+    const { nombre, rut, cargo, correo, acceso, estado, activo, password } = req.body;
     const estaActivo =
       typeof activo === 'boolean' ? activo : (estado || 'Activo') !== 'Inactivo';
 
-    const insertRes = await db.query(
-      `INSERT INTO mecanico (nombre, rut, cargo, correo, acceso, activo)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING *`,
-      [
-        nombre,
-        rut || null,
-        cargo || 'Mecánico',
-        correo || null,
-        acceso || 'Mecánico',
-        estaActivo
-      ]
-    );
+    const datosMecanico = [
+      nombre,
+      rut || null,
+      cargo || 'Mecánico',
+      correo || null,
+      acceso || 'Mecánico',
+      estaActivo
+    ];
 
-    const creado = insertRes.rows[0];
+    const crearAcceso = typeof password === 'string' && password.trim() !== '';
+    let creado;
+
+    if (crearAcceso) {
+      // Validaciones previas, antes de escribir nada en la base de datos
+      if (!correo || !correo.trim()) {
+        return res.status(400).json({ error: 'El correo es obligatorio para crear un acceso' });
+      }
+      const rolRes = await db.query(
+        'SELECT id_rol FROM rol WHERE LOWER(nombre) = LOWER($1)',
+        [acceso || 'Mecánico']
+      );
+      if (rolRes.rows.length === 0) {
+        return res.status(400).json({ error: 'El rol seleccionado no existe' });
+      }
+      const hash = await bcrypt.hash(password.trim(), 10);
+
+      // Una sola sentencia: crea el trabajador y el usuario juntos.
+      // Si falla uno (por ejemplo, correo repetido), no se guarda ninguno.
+      const insertRes = await db.query(
+        `WITH nuevo AS (
+           INSERT INTO mecanico (nombre, rut, cargo, correo, acceso, activo)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING *
+         ),
+         usr AS (
+           INSERT INTO usuario (email, password_hash, id_rol)
+           VALUES ($7, $8, $9)
+         )
+         SELECT * FROM nuevo`,
+        [...datosMecanico, correo.trim(), hash, rolRes.rows[0].id_rol]
+      );
+      creado = insertRes.rows[0];
+    } else {
+      const insertRes = await db.query(
+        `INSERT INTO mecanico (nombre, rut, cargo, correo, acceso, activo)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING *`,
+        datosMecanico
+      );
+      creado = insertRes.rows[0];
+    }
+
     await db.query(
       `INSERT INTO historial_mecanico (id_mecanico, evento, detalle)
        VALUES ($1, $2, $3)`,
@@ -167,7 +206,7 @@ app.post('/api/trabajadores', soloAdmin, async (req, res) => {
   } catch (error) {
     console.error('Error creando trabajador:', error);
     if (error.code === '23505') {
-      return res.status(400).json({ error: 'Ya existe un trabajador con ese RUT' });
+      return res.status(400).json({ error: 'Ya existe un trabajador o usuario con ese RUT o correo' });
     }
     res.status(500).json({ error: 'Error al registrar trabajador' });
   }
@@ -946,10 +985,13 @@ app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
 
     // Los datos salen de la BD, NO del body: así nadie puede mandar correos arbitrarios
     const cotRes = await db.query(
-      `SELECT coti.detalle,
-              coti.total,
+      `SELECT coti.*,
+              COALESCE(v.patente, 'S/P') AS patente,
               COALESCE(c.nombre_razon_social, coti.vehiculo_temporal, 'Cliente') AS nombre_cliente,
-              c.email
+              c.email,
+              c.rut,
+              c.telefono,
+              c.direccion
        FROM cotizacion coti
        LEFT JOIN vehiculo v ON coti.id_vehiculo = v.id_vehiculo
        LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
@@ -961,7 +1003,8 @@ app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
       return res.status(404).json({ error: 'Cotización no encontrada' });
     }
 
-    const { detalle, total, nombre_cliente, email } = cotRes.rows[0];
+    const cot = cotRes.rows[0];
+    const { detalle, total, nombre_cliente, email } = cot;
     if (!email) {
       return res.status(400).json({ error: 'El cliente no tiene un email registrado' });
     }
@@ -970,17 +1013,44 @@ app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
     const neto = Math.round(montoTotal / 1.19);
     const iva = montoTotal - neto;
 
+    let pdfBuffer = null;
+
     if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+      // PDF de la cotización para adjuntar. Si falla, el correo se envía igual sin adjunto.
+      try {
+        pdfBuffer = await generarPdfCotizacion({
+          id,
+          fecha: cot.fecha_emision,
+          estado: cot.estado,
+          patente: cot.patente,
+          detalle,
+          total: montoTotal,
+          cliente: {
+            nombre: nombre_cliente,
+            rut: cot.rut,
+            telefono: cot.telefono,
+            email,
+            direccion: cot.direccion
+          },
+          logoPath: path.join(__dirname, 'public', 'logo-taller.jpeg')
+        });
+      } catch (pdfError) {
+        console.error('No se pudo generar el PDF de la cotización:', pdfError);
+      }
+
       const transporter = crearTransporter();
       await transporter.sendMail({
         from: `AutoAdmin Taller <${process.env.EMAIL_USER}>`,
         to: email,
         subject: `Cotización de Servicio #${id} - AutoAdmin`,
+        attachments: pdfBuffer
+          ? [{ filename: `Cotizacion-${id}.pdf`, content: pdfBuffer, contentType: 'application/pdf' }]
+          : [],
         html: `
           <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
             <h2 style="color: #2563eb;">AutoAdmin - Taller Mecánico</h2>
             <p>Hola <strong>${escapeHtml(nombre_cliente)}</strong>,</p>
-            <p>Adjuntamos el detalle de su cotización solicitada:</p>
+            <p>Adjuntamos el detalle de su cotización solicitada${pdfBuffer ? ' (también va en el PDF adjunto)' : ''}:</p>
             <div style="background-color: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0;">
               <p><strong>Detalle del servicio:</strong> ${escapeHtml(detalle)}</p>
               <p><strong>Valor Neto:</strong> $${neto.toLocaleString('es-CL')}</p>
@@ -994,12 +1064,9 @@ app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
       console.log(`Correo simulado a ${email} (sin EMAIL_USER / EMAIL_PASS configurados)`);
     }
 
-    await db.query(
-      `UPDATE cotizacion SET estado = 'Enviada' WHERE id_cotizacion = $1`,
-      [id]
-    );
-
-    res.json({ mensaje: 'Cotización enviada exitosamente al correo del cliente' });
+    // No se cambia el estado de la cotización: la pantalla solo maneja
+    // Borrador / Emitida / Aprobada / Rechazada.
+    res.json({ mensaje: 'Cotización enviada exitosamente al correo del cliente', destinatario: email, pdfAdjunto: pdfBuffer !== null });
   } catch (error) {
     console.error('Error enviando correo:', error);
     res.status(500).json({ error: 'Error interno al enviar el correo' });

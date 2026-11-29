@@ -17,110 +17,98 @@ import {
   Zap,
   Eye,
   Smartphone,
-  MapPin,
-  Phone,
   Mail,
-  MessageCircle,
-  ArrowRight
+  ArrowRight,
+  Bot
 } from 'lucide-react'
 
 /* ======================================================================
-   CONTENIDO EDITABLE
-   Cambia aquí los textos y datos reales del taller. No hace falta tocar
-   el resto del archivo.
+   CONTENIDO EDITABLE DE LA PLATAFORMA
    ====================================================================== */
 
-const TALLER = {
+const PLATAFORMA = {
   nombre: 'AutoAdmin',
-  eslogan: 'Gestión Integral de Talleres Mecánicos',
+  eslogan: 'Plataforma de Gestión para Talleres Mecánicos',
   nosotros: [
-    'Somos un taller mecánico que combina la experiencia en reparación y mantención con un sistema propio de gestión, para que cada cliente sepa en todo momento qué pasa con su vehículo.',
-    'Registramos cada ingreso, diagnóstico y trabajo realizado, de modo que trabajamos con orden, sin sorpresas y con información clara para ti.'
+    'AutoAdmin es un sistema web diseñado para talleres mecánicos que buscan ordenar su operación diaria, controlar su inventario y ofrecer seguimiento de trabajos en línea a sus clientes.',
+    'Centraliza órdenes de trabajo, cotizaciones, clientes, vehículos y alertas de stock para que cada taller trabaje con mayor claridad y control.'
   ],
-  direccion: 'Tu dirección aquí, Ciudad',
-  telefono: '+56 9 0000 0000',
-  whatsapp: '56900000000', // solo números, con código de país
-  correo: 'contacto@autoadmin.cl',
-  horario: [
-    { dias: 'Lunes a viernes', horas: '09:00 – 18:00' },
-    { dias: 'Sábado', horas: '09:00 – 13:00' },
-    { dias: 'Domingo y festivos', horas: 'Cerrado' }
-  ]
+  correoSoporte: 'contacto@autoadmin.cl'
 }
 
-const SERVICIOS = [
+const FUNCIONES_PLATAFORMA = [
   {
-    nombre: 'Mantención preventiva',
-    descripcion: 'Cambio de aceite, filtros y revisión de niveles para evitar fallas.',
-    icono: Wrench,
+    nombre: 'Órdenes de trabajo',
+    descripcion: 'Registra ingresos, diagnósticos, avances y estados de cada vehículo.',
+    icono: ClipboardList,
     color: '#2563eb'
   },
   {
-    nombre: 'Diagnóstico',
-    descripcion: 'Detectamos el origen de la falla antes de reparar.',
-    icono: Gauge,
+    nombre: 'Seguimiento por patente',
+    descripcion: 'Permite que los clientes revisen el avance de su auto sin llamar.',
+    icono: Car,
     color: '#0891b2'
   },
   {
-    nombre: 'Frenos',
-    descripcion: 'Revisión y cambio de pastillas, discos y líquido de frenos.',
-    icono: ShieldCheck,
+    nombre: 'Control de inventario',
+    descripcion: 'Monitorea repuestos, stock mínimo y alertas para evitar quiebres.',
+    icono: Gauge,
     color: '#ea580c'
   },
   {
-    nombre: 'Motor y transmisión',
-    descripcion: 'Reparación y ajuste de motor, embrague y caja de cambios.',
-    icono: Cog,
+    nombre: 'Cotizaciones ágiles',
+    descripcion: 'Arma presupuestos claros con desglose de mano de obra, repuestos e IVA.',
+    icono: Wrench,
     color: '#7c3aed'
   },
   {
-    nombre: 'Sistema eléctrico',
-    descripcion: 'Batería, alternador, luces y fallas eléctricas.',
-    icono: Zap,
+    nombre: 'Asistente con IA',
+    descripcion: 'Consulta datos operativos y analiza historiales de mantenimiento.',
+    icono: Bot,
     color: '#d97706'
   },
   {
-    nombre: 'Suspensión y dirección',
-    descripcion: 'Amortiguadores, alineación y componentes de dirección.',
-    icono: Car,
+    nombre: 'Acceso multidispositivo',
+    descripcion: 'Úsalo desde computador o celular con el mismo entorno del taller.',
+    icono: Smartphone,
     color: '#059669'
   }
 ]
 
 const PASOS = [
   {
-    titulo: 'Ingresas tu vehículo',
-    detalle: 'Lo recibimos, lo registramos y revisamos qué necesita.',
+    titulo: 'Crea la cuenta del taller',
+    detalle: 'Registra tu taller y define el correo para recibir novedades y alertas.',
     icono: ClipboardList
   },
   {
-    titulo: 'Trabajamos en él',
-    detalle: 'Cada etapa queda registrada en nuestro sistema.',
+    titulo: 'Gestiona órdenes y stock',
+    detalle: 'Administra reparaciones, clientes, vehículos, cotizaciones e inventario.',
     icono: Wrench
   },
   {
-    titulo: 'Tú lo sigues en línea',
-    detalle: 'Con solo la patente ves el estado desde tu celular.',
+    titulo: 'Comparte el seguimiento',
+    detalle: 'Los clientes consultan el estado de su vehículo ingresando la patente.',
     icono: Smartphone
   }
 ]
 
 const VALORES = [
   {
-    titulo: 'Transparencia',
-    detalle: 'Sabes en qué etapa está tu vehículo, sin tener que llamar.',
+    titulo: 'Orden operativo',
+    detalle: 'Todo el flujo del taller en un solo lugar, sin planillas sueltas.',
     icono: Eye,
     color: '#2563eb'
   },
   {
-    titulo: 'Orden y rapidez',
-    detalle: 'Un sistema de gestión propio nos ayuda a no perder ningún detalle.',
+    titulo: 'Agilidad diaria',
+    detalle: 'Menos tiempo respondiendo consultas repetitivas y más foco en el taller.',
     icono: Zap,
     color: '#ea580c'
   },
   {
-    titulo: 'Confianza',
-    detalle: 'Trabajo documentado y claro para cada cliente.',
+    titulo: 'Información clara',
+    detalle: 'Datos accesibles para el equipo del taller y para cada cliente.',
     icono: ShieldCheck,
     color: '#059669'
   }
@@ -128,7 +116,7 @@ const VALORES = [
 
 const SECCIONES_MENU = [
   { id: 'inicio', texto: 'Inicio' },
-  { id: 'servicios', texto: 'Servicios' },
+  { id: 'funciones', texto: 'Funciones' },
   { id: 'como-funciona', texto: 'Cómo funciona' },
   { id: 'nosotros', texto: 'Nosotros' },
   { id: 'contacto', texto: 'Contacto' }
@@ -136,7 +124,6 @@ const SECCIONES_MENU = [
 
 /* ====================================================================== */
 
-// Misma clave que MenuInicio: el tema elegido se mantiene en todo el sistema
 const CLAVE_TEMA = 'temaMenuAutoAdmin'
 
 const TEMAS = {
@@ -172,12 +159,11 @@ const TEMAS = {
   }
 }
 
-// Etapas del seguimiento (índice = etapa que devuelve el backend)
 const ETAPAS = [
-  { nombre: 'Ingresado', detalle: 'Recibimos tu vehículo', icono: ClipboardList, color: '#2563eb' },
-  { nombre: 'Pendiente', detalle: 'En espera de ser atendido', icono: Clock, color: '#d97706' },
-  { nombre: 'En proceso', detalle: 'Estamos trabajando en él', icono: Cog, color: '#ea580c' },
-  { nombre: 'Terminado', detalle: 'Listo para retirar', icono: CheckCircle2, color: '#059669' }
+  { nombre: 'Ingresado', detalle: 'Vehículo recibido en el taller', icono: ClipboardList, color: '#2563eb' },
+  { nombre: 'Pendiente', detalle: 'En espera de atención', icono: Clock, color: '#d97706' },
+  { nombre: 'En proceso', detalle: 'Trabajo en ejecución', icono: Cog, color: '#ea580c' },
+  { nombre: 'Terminado', detalle: 'Listo para entrega', icono: CheckCircle2, color: '#059669' }
 ]
 
 function leerTemaInicial() {
@@ -196,7 +182,7 @@ function guardarTema(tema) {
   }
 }
 
-const LARGO_PATENTE = 6 // patentes chilenas: 6 caracteres (XX-XX-XX)
+const LARGO_PATENTE = 6
 
 function limpiarPatente(valor) {
   return String(valor || '')
@@ -205,7 +191,6 @@ function limpiarPatente(valor) {
     .slice(0, LARGO_PATENTE)
 }
 
-// Solo visual: "ABCD12" -> "AB-CD-12". El valor que se consulta nunca lleva guiones.
 function formatearPatente(valor) {
   return String(valor || '').replace(/(.{2})(?=.)/g, '$1-')
 }
@@ -234,7 +219,6 @@ const ESTILOS = `
 .ls-root button, .ls-root input { font-family: inherit; -webkit-tap-highlight-color: transparent; }
 .ls-root section { scroll-margin-top: 130px; }
 
-/* ---------- Encabezado fijo ---------- */
 .ls-header {
   position: sticky; top: 0; z-index: 50;
   background-color: var(--cabecera);
@@ -279,7 +263,6 @@ const ESTILOS = `
 }
 .ls-acceso svg { color: #2563eb; }
 
-/* Menú en celular: franja con scroll horizontal */
 .ls-nav-movil {
   display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
   padding: 0 clamp(14px, 4vw, 36px) 10px;
@@ -291,7 +274,6 @@ const ESTILOS = `
   padding: 8px 14px; border-radius: 999px; cursor: pointer; min-height: 36px;
 }
 
-/* ---------- Secciones ---------- */
 .ls-seccion { padding: clamp(40px, 7vw, 88px) clamp(14px, 4vw, 36px); }
 .ls-seccion.alt { background-color: var(--fondoAlt); border-top: 1px solid var(--borde); border-bottom: 1px solid var(--borde); }
 .ls-contenedor { max-width: 1100px; margin: 0 auto; }
@@ -309,7 +291,6 @@ const ESTILOS = `
 }
 .ls-cabecera-seccion p { margin: 0 auto; max-width: 560px; color: var(--secundario); font-size: 15px; line-height: 1.6; }
 
-/* ---------- Portada / seguimiento ---------- */
 .ls-portada {
   padding: clamp(36px, 7vw, 84px) clamp(14px, 4vw, 36px) clamp(40px, 7vw, 72px);
   background:
@@ -372,7 +353,6 @@ const ESTILOS = `
 }
 .ls-aviso svg { flex-shrink: 0; margin-top: 1px; }
 
-/* ---------- Resultado ---------- */
 .ls-resultado { margin-top: 24px; display: grid; gap: 16px; scroll-margin-top: 130px; }
 .ls-tarjeta {
   background-color: var(--tarjeta); border: 1px solid var(--borde);
@@ -443,7 +423,6 @@ const ESTILOS = `
   color: var(--e); background-color: color-mix(in srgb, var(--e) 14%, transparent);
 }
 
-/* ---------- Tarjetas de servicios / valores ---------- */
 .ls-grid-servicios { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ls-servicio {
   --c: #2563eb;
@@ -461,7 +440,6 @@ const ESTILOS = `
 .ls-servicio h3 { margin: 0 0 6px; font-size: 14px; line-height: 1.3; }
 .ls-servicio p { margin: 0; color: var(--secundario); font-size: 12px; line-height: 1.5; }
 
-/* ---------- Cómo funciona ---------- */
 .ls-grid-pasos { display: grid; gap: 14px; counter-reset: paso; }
 .ls-info-paso {
   position: relative; display: flex; align-items: flex-start; gap: 14px;
@@ -476,7 +454,7 @@ const ESTILOS = `
 .ls-info-paso small { color: #2563eb; font-size: 12px; font-weight: 700; }
 .ls-info-paso h3 { margin: 2px 0 4px; font-size: 16px; }
 .ls-info-paso p { margin: 0; color: var(--secundario); font-size: 13px; line-height: 1.5; }
-.ls-cta { display: flex; justify-content: center; margin-top: 28px; }
+.ls-cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 28px; }
 .ls-boton-primario {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 48px; padding: 0 24px; border: none; border-radius: 12px;
@@ -484,7 +462,6 @@ const ESTILOS = `
   box-shadow: 0 6px 16px rgba(37, 99, 235, 0.3);
 }
 
-/* ---------- Nosotros ---------- */
 .ls-nosotros { display: grid; gap: 28px; align-items: start; }
 .ls-nosotros-texto h2 { margin: 0 0 14px; font-size: clamp(24px, 4.5vw, 34px); letter-spacing: -0.5px; line-height: 1.2; }
 .ls-nosotros-texto p { margin: 0 0 12px; color: var(--secundario); font-size: 15px; line-height: 1.7; }
@@ -502,38 +479,25 @@ const ESTILOS = `
 .ls-valor h3 { margin: 0 0 4px; font-size: 15px; }
 .ls-valor p { margin: 0; color: var(--secundario); font-size: 13px; line-height: 1.5; }
 
-/* ---------- Contacto ---------- */
-.ls-contacto { display: grid; gap: 14px; }
+.ls-contacto { display: grid; gap: 14px; max-width: 640px; margin: 0 auto; }
 .ls-dato {
-  display: flex; align-items: flex-start; gap: 14px;
+  display: flex; align-items: center; gap: 14px;
   background-color: var(--tarjeta); border: 1px solid var(--borde);
-  border-radius: 16px; padding: 16px; box-shadow: var(--sombra);
+  border-radius: 16px; padding: 18px; box-shadow: var(--sombra);
   color: inherit; text-decoration: none; min-width: 0;
 }
 .ls-dato-icono {
-  width: 42px; height: 42px; border-radius: 12px; flex-shrink: 0;
+  width: 44px; height: 44px; border-radius: 12px; flex-shrink: 0;
   background-color: var(--insignia-fondo); color: var(--insignia-texto);
   display: flex; align-items: center; justify-content: center;
 }
 .ls-dato small { display: block; color: var(--secundario); font-size: 12px; margin-bottom: 2px; }
-.ls-dato strong { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
-.ls-horario { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
-.ls-horario li { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
-.ls-horario li span { color: var(--secundario); }
-.ls-contacto-acciones { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
-.ls-boton-sec {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 44px; padding: 0 18px; border-radius: 10px;
-  border: 1px solid var(--borde); background-color: var(--tarjeta); color: var(--texto);
-  font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; flex: 1 1 140px;
-}
-.ls-boton-wsp { background-color: #16a34a; border-color: #16a34a; color: #ffffff; }
+.ls-dato strong { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
 
-/* ---------- Pie ---------- */
 .ls-pie {
   border-top: 1px solid var(--borde);
   padding: 22px clamp(14px, 4vw, 48px);
-  padding-bottom: calc(22px + 80px + env(safe-area-inset-bottom, 0px)); /* deja libre el botón flotante del chat */
+  padding-bottom: calc(22px + 80px + env(safe-area-inset-bottom, 0px));
   text-align: center; color: var(--secundario); font-size: 12px; line-height: 1.7;
 }
 .ls-pie button {
@@ -546,7 +510,6 @@ const ESTILOS = `
   .ls-nav button:hover { color: var(--texto); background-color: var(--boton); }
   .ls-consultar:not(:disabled):hover, .ls-boton-primario:hover { background-color: #1d4ed8; }
   .ls-servicio:hover { transform: translateY(-4px); border-color: var(--c); }
-  .ls-boton-sec:not(.ls-boton-wsp):hover { border-color: #2563eb; }
 }
 
 @media (max-width: 480px) {
@@ -581,7 +544,6 @@ const ESTILOS = `
   .ls-root section { scroll-margin-top: 80px; }
   .ls-resultado { scroll-margin-top: 90px; }
   .ls-nosotros { grid-template-columns: 1fr 1fr; gap: 48px; }
-  .ls-contacto { grid-template-columns: 1fr 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -629,11 +591,6 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
     if (destino) destino.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const irAlBuscador = () => {
-    irA('inicio')
-    setTimeout(() => document.getElementById('ls-input-patente')?.focus({ preventScroll: true }), 450)
-  }
-
   const consultar = async (evento) => {
     evento.preventDefault()
     const consulta = limpiarPatente(patente)
@@ -674,15 +631,10 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
   const infoEtapa = etapa >= 0 ? ETAPAS[etapa] : null
   const IconoEstado = infoEtapa?.icono || ClipboardList
 
-  const enlaceMapa = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-    TALLER.direccion
-  )}`
-
   return (
     <div className="ls-root" style={variablesTema}>
       <style>{ESTILOS}</style>
 
-      {/* ENCABEZADO FIJO */}
       <header className="ls-header">
         <div className="ls-header-fila">
           <button type="button" className="ls-marca" onClick={() => irA('inicio')} aria-label="Ir al inicio">
@@ -690,8 +642,8 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
               <Wrench size={22} color="#ffffff" />
             </div>
             <div style={{ minWidth: 0 }}>
-              <strong>{TALLER.nombre}</strong>
-              <span>{TALLER.eslogan}</span>
+              <strong>{PLATAFORMA.nombre}</strong>
+              <span>{PLATAFORMA.eslogan}</span>
             </div>
           </button>
 
@@ -715,7 +667,7 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
 
             <button type="button" className="ls-acceso" onClick={onIniciarSesion}>
               <Lock size={16} />
-              <span>Acceso personal</span>
+              <span>Ingresar / Cuenta</span>
             </button>
           </div>
         </div>
@@ -729,20 +681,19 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
         </nav>
       </header>
 
-      {/* PORTADA + SEGUIMIENTO */}
       <section id="inicio" className="ls-portada" ref={refPortada}>
         <div className="ls-portada-in">
           <div className="ls-hero">
             <div className="ls-etiqueta">
               <Search size={14} />
-              Seguimiento de trabajo
+              Seguimiento por patente
             </div>
             <h1>
-              Conoce el estado de <em>tu vehículo</em>
+              Gestión de talleres y estado de <em>tu vehículo</em>
             </h1>
             <p>
-              Ingresa la patente y revisa en qué etapa va la reparación o mantención, sin llamar ni
-              venir al taller.
+              Plataforma para talleres mecánicos y consulta rápida del avance de reparaciones o
+              mantenciones ingresando la patente.
             </p>
           </div>
 
@@ -799,7 +750,7 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
                 {!orden && (
                   <div className="ls-aviso" style={{ marginTop: 18 }}>
                     <AlertCircle size={18} />
-                    <span>Este vehículo aún no tiene trabajos registrados en el taller.</span>
+                    <span>Este vehículo aún no tiene trabajos registrados en el sistema.</span>
                   </div>
                 )}
 
@@ -813,7 +764,7 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
                         <small>Estado actual · Orden N° {orden.numero_orden}</small>
                         <strong>{infoEtapa?.nombre || orden.estado || 'Sin estado'}</strong>
                         <span>
-                          {infoEtapa?.detalle || 'Consulta con el taller para más detalles'} ·
+                          {infoEtapa?.detalle || 'Revisa los detalles con el taller'} ·
                           Ingreso: {formatearFecha(orden.fecha_ingreso)}
                         </span>
                       </div>
@@ -880,20 +831,19 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
         </div>
       </section>
 
-      {/* SERVICIOS */}
-      <section id="servicios" className="ls-seccion alt">
+      <section id="funciones" className="ls-seccion alt">
         <div className="ls-contenedor">
           <div className="ls-cabecera-seccion">
             <div className="ls-etiqueta">
               <Wrench size={14} />
-              Servicios
+              Funciones
             </div>
-            <h2>Lo que hacemos por tu vehículo</h2>
-            <p>Cuidamos tu auto con trabajos claros, documentados y a tiempo.</p>
+            <h2>Herramientas para tu taller mecánico</h2>
+            <p>Administra la operación diaria y mantén informado a cada cliente.</p>
           </div>
 
           <div className="ls-grid-servicios">
-            {SERVICIOS.map((s) => {
+            {FUNCIONES_PLATAFORMA.map((s) => {
               const Icono = s.icono
               return (
                 <article key={s.nombre} className="ls-servicio" style={{ '--c': s.color }}>
@@ -909,7 +859,6 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
         </div>
       </section>
 
-      {/* CÓMO FUNCIONA */}
       <section id="como-funciona" className="ls-seccion">
         <div className="ls-contenedor">
           <div className="ls-cabecera-seccion">
@@ -917,8 +866,8 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
               <Smartphone size={14} />
               Cómo funciona
             </div>
-            <h2>Seguimiento simple, en 3 pasos</h2>
-            <p>Siempre informado, desde donde estés.</p>
+            <h2>Simple para el taller, claro para el cliente</h2>
+            <p>Activa la cuenta de tu taller y centraliza el seguimiento.</p>
           </div>
 
           <div className="ls-grid-pasos">
@@ -940,24 +889,23 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
           </div>
 
           <div className="ls-cta">
-            <button type="button" className="ls-boton-primario" onClick={irAlBuscador}>
-              Consultar mi vehículo
+            <button type="button" className="ls-boton-primario" onClick={onIniciarSesion}>
+              Activar cuenta para mi taller
               <ArrowRight size={18} />
             </button>
           </div>
         </div>
       </section>
 
-      {/* NOSOTROS */}
       <section id="nosotros" className="ls-seccion alt">
         <div className="ls-contenedor ls-nosotros">
           <div className="ls-nosotros-texto">
             <div className="ls-etiqueta">
               <ShieldCheck size={14} />
-              Sobre nosotros
+              Sobre la plataforma
             </div>
-            <h2>Un taller que trabaja con orden y transparencia</h2>
-            {TALLER.nosotros.map((parrafo) => (
+            <h2>Software pensado para el trabajo real de un taller</h2>
+            {PLATAFORMA.nosotros.map((parrafo) => (
               <p key={parrafo}>{parrafo}</p>
             ))}
           </div>
@@ -981,93 +929,39 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
         </div>
       </section>
 
-      {/* CONTACTO */}
       <section id="contacto" className="ls-seccion">
         <div className="ls-contenedor">
           <div className="ls-cabecera-seccion">
             <div className="ls-etiqueta">
-              <Phone size={14} />
+              <Mail size={14} />
               Contacto
             </div>
-            <h2>Visítanos o escríbenos</h2>
-            <p>Estamos para ayudarte con tu vehículo.</p>
+            <h2>¿Tienes dudas sobre el servicio?</h2>
+            <p>Escríbenos por correo para consultas sobre cuentas y planes.</p>
           </div>
 
           <div className="ls-contacto">
-            <a className="ls-dato" href={enlaceMapa} target="_blank" rel="noreferrer">
-              <div className="ls-dato-icono">
-                <MapPin size={20} />
-              </div>
-              <div>
-                <small>Dirección</small>
-                <strong>{TALLER.direccion}</strong>
-              </div>
-            </a>
-
-            <a className="ls-dato" href={`tel:${TALLER.telefono.replace(/\s/g, '')}`}>
-              <div className="ls-dato-icono">
-                <Phone size={20} />
-              </div>
-              <div>
-                <small>Teléfono</small>
-                <strong>{TALLER.telefono}</strong>
-              </div>
-            </a>
-
-            <a className="ls-dato" href={`mailto:${TALLER.correo}`}>
+            <a className="ls-dato" href={`mailto:${PLATAFORMA.correoSoporte}`}>
               <div className="ls-dato-icono">
                 <Mail size={20} />
               </div>
               <div>
-                <small>Correo</small>
-                <strong>{TALLER.correo}</strong>
+                <small>Correo de contacto</small>
+                <strong>{PLATAFORMA.correoSoporte}</strong>
               </div>
-            </a>
-
-            <div className="ls-dato">
-              <div className="ls-dato-icono">
-                <Clock size={20} />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <small>Horario de atención</small>
-                <ul className="ls-horario">
-                  {TALLER.horario.map((h) => (
-                    <li key={h.dias}>
-                      {h.dias} <span>{h.horas}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </div>
-
-          <div className="ls-contacto-acciones" style={{ marginTop: 16 }}>
-            <a
-              className="ls-boton-sec ls-boton-wsp"
-              href={`https://wa.me/${TALLER.whatsapp}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <MessageCircle size={18} />
-              Escribir por WhatsApp
-            </a>
-            <a className="ls-boton-sec" href={enlaceMapa} target="_blank" rel="noreferrer">
-              <MapPin size={18} />
-              Cómo llegar
             </a>
           </div>
         </div>
       </section>
 
-      {/* PIE */}
       <footer className="ls-pie">
         <div>
-          {TALLER.nombre} · {TALLER.eslogan}
+          {PLATAFORMA.nombre} · {PLATAFORMA.eslogan}
         </div>
         <div>
-          ¿Eres parte del equipo del taller?{' '}
+          ¿Administra un taller?{' '}
           <button type="button" onClick={onIniciarSesion}>
-            Inicia sesión aquí
+            Inicia sesión o crea tu cuenta aquí
           </button>
         </div>
       </footer>

@@ -144,7 +144,7 @@ function SelectorCliente({ clientes, value, onChange, placeholder = 'Seleccione 
   )
 }
 
-export default function Vehiculos({ seccionActiva = 'registro' }) {
+export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId = null, onClienteInicialUsado }) {
   const [vehiculos, setVehiculos] = useState([])
   const [clientes, setClientes] = useState([])
   const [ordenes, setOrdenes] = useState([])
@@ -157,7 +157,7 @@ export default function Vehiculos({ seccionActiva = 'registro' }) {
   const [filtroEstadoHistorial, setFiltroEstadoHistorial] = useState('Todos')
 
   const [formulario, setFormulario] = useState({
-    patente: '', marca: '', modelo: '', anio: '', id_cliente: ''
+    patente: '', marca: '', modelo: '', anio: '', id_cliente: clienteInicialId ?? ''
   })
 
   const [editandoId, setEditandoId] = useState(null)
@@ -193,6 +193,12 @@ export default function Vehiculos({ seccionActiva = 'registro' }) {
 
   useEffect(() => {
     cargarDatos()
+  }, [])
+
+  // Si llegamos desde Clientes con un cliente recién guardado, ya quedó preseleccionado
+  // en el formulario; se avisa a App para que no lo reutilice en otras visitas.
+  useEffect(() => {
+    if (clienteInicialId) onClienteInicialUsado?.()
   }, [])
 
   const manejarCambio = (e) => {
