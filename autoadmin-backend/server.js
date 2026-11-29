@@ -6,7 +6,6 @@ const {
   limiteCorreos, limiteChatbot, verificarToken, soloRoles
 } = require('./middlewares/seguridad');
 const db = require('./db'); // Conexión a PostgreSQL (Pool de pg)
-const nodemailer = require('nodemailer');
 const path = require('path');
 const cron = require('node-cron');
 const authRoutes = require('./routes/authRoutes');
@@ -966,14 +965,44 @@ app.delete('/api/cotizaciones/:id', soloAdmin, async (req, res) => {
   }
 });
 
-const crearTransporter = () => {
-  return nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-      user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_PASS
+// ==========================================
+// ENVÍO DE CORREOS POR API HTTPS (Resend)
+// Render bloquea SMTP, por eso no se usa nodemailer.
+// Variables de entorno necesarias: RESEND_API_KEY y EMAIL_FROM
+// (EMAIL_FROM debe ser una dirección de un dominio verificado en Resend)
+// ==========================================
+const correoConfigurado = () =>
+  Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
+
+const enviarCorreoApi = async ({ to, subject, html, pdfBuffer, filename }) => {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: `AutoAdmin Taller <${process.env.EMAIL_FROM}>`,
+        to: [to],
+        subject,
+        html,
+        ...(pdfBuffer
+          ? { attachments: [{ filename, content: pdfBuffer.toString('base64') }] }
+          : {})
+      })
+    });
+
+    if (!r.ok) {
+      throw new Error(`Resend respondió ${r.status}: ${await r.text()}`);
     }
-  });
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
@@ -1015,7 +1044,7 @@ app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
 
     let pdfBuffer = null;
 
-    if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+    if (correoConfigurado()) {
       // PDF de la cotización para adjuntar. Si falla, el correo se envía igual sin adjunto.
       try {
         pdfBuffer = await generarPdfCotizacion({
@@ -1038,14 +1067,11 @@ app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
         console.error('No se pudo generar el PDF de la cotización:', pdfError);
       }
 
-      const transporter = crearTransporter();
-      await transporter.sendMail({
-        from: `AutoAdmin Taller <${process.env.EMAIL_USER}>`,
+      await enviarCorreoApi({
         to: email,
         subject: `Cotización de Servicio #${id} - AutoAdmin`,
-        attachments: pdfBuffer
-          ? [{ filename: `Cotizacion-${id}.pdf`, content: pdfBuffer, contentType: 'application/pdf' }]
-          : [],
+        pdfBuffer,
+        filename: `Cotizacion-${id}.pdf`,
         html: `
           <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
             <h2 style="color: #2563eb;">AutoAdmin - Taller Mecánico</h2>
@@ -1061,53 +1087,17 @@ app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
         `
       });
     } else {
-      console.log(`Correo simulado a ${email} (sin EMAIL_USER / EMAIL_PASS configurados)`);
+      console.log(`Correo simulado a ${email} (faltan RESEND_API_KEY / EMAIL_FROM)`);
     }
 
-    // No se cambia el estado de la cotización: la pantalla solo maneja
-    // Borrador / Emitida / Aprobada / Rechazada.
-    res.json({ mensaje: 'Cotización enviada exitosamente al correo del cliente', destinatario: email, pdfAdjunto: pdfBuffer !== null });
-  } catch (error) {
-    console.error('Error enviando correo:', error);
-    res.status(500).json({ error: 'Error interno al enviar el correo' });
-  }
-});
-
-// ==========================================
-// DASHBOARD
-// ==========================================
-app.get('/api/dashboard/stats', async (req, res) => {
-  try {
-    const [vehiculosRes, diagnosticoRes, reparacionRes, listosRes, recientesRes] = await Promise.all([
-      db.query('SELECT COUNT(*)::int AS total FROM vehiculo'),
-      db.query("SELECT COUNT(*)::int AS total FROM orden_trabajo WHERE estado IN ('Pendiente', 'Ingresada')"),
-      db.query("SELECT COUNT(*)::int AS total FROM orden_trabajo WHERE estado IN ('En Proceso', 'En proceso')"),
-      db.query("SELECT COUNT(*)::int AS total FROM orden_trabajo WHERE estado IN ('Terminado', 'Terminada')"),
-      db.query(`
-        SELECT
-          o.id_ot AS id_orden,
-          v.patente,
-          c.nombre_razon_social AS cliente,
-          o.diagnostico AS trabajo,
-          o.estado
-        FROM orden_trabajo o
-        JOIN vehiculo v ON o.id_vehiculo = v.id_vehiculo
-        LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
-        ORDER BY o.id_ot DESC
-        LIMIT 5
-      `)
-    ]);
-
     res.json({
-      vehiculos: vehiculosRes.rows[0].total,
-      en_diagnostico: diagnosticoRes.rows[0].total,
-      en_reparacion: reparacionRes.rows[0].total,
-      listos: listosRes.rows[0].total,
-      recientes: recientesRes.rows
+      mensaje: 'Cotización enviada exitosamente al correo del cliente',
+      destinatario: email,
+      pdfAdjunto: pdfBuffer !== null
     });
   } catch (error) {
-    console.error('Error dashboard:', error);
-    res.status(500).json({ error: 'Error cargando dashboard' });
+    console.error('Error enviando correo:', error.message);
+    res.status(500).json({ error: 'Error interno al enviar el correo' });
   }
 });
 
@@ -1115,9 +1105,9 @@ app.get('/api/dashboard/stats', async (req, res) => {
 // ALERTA SEMANAL DE INVENTARIO POR CORREO
 // ==========================================
 const enviarCorreoStockCritico = async (soloSiHayCriticos = true) => {
-  const destino = process.env.ADMIN_EMAIL || process.env.EMAIL_USER;
-  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS || !destino) {
-    throw new Error('Faltan variables de entorno EMAIL_USER, EMAIL_PASS o ADMIN_EMAIL');
+  const destino = process.env.ADMIN_EMAIL || process.env.EMAIL_FROM;
+  if (!correoConfigurado() || !destino) {
+    throw new Error('Faltan variables de entorno RESEND_API_KEY, EMAIL_FROM o ADMIN_EMAIL');
   }
 
   const result = await db.query(`
@@ -1157,9 +1147,7 @@ const enviarCorreoStockCritico = async (soloSiHayCriticos = true) => {
           .join('')
       : `<tr><td colspan="5" style="padding: 16px; text-align: center; color: #047857;">Todo el inventario está sobre el stock mínimo.</td></tr>`;
 
-  const transporter = crearTransporter();
-  await transporter.sendMail({
-    from: `AutoAdmin Taller <${process.env.EMAIL_USER}>`,
+  await enviarCorreoApi({
     to: destino,
     subject: `Alerta Semanal de Inventario - ${criticos.length} repuesto(s) crítico(s)`,
     html: `
