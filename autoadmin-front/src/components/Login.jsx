@@ -1,274 +1,486 @@
-import { useState } from 'react';
-import { Wrench, User, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
+import { useState } from 'react'
+import {
+  Wrench,
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  AlertCircle,
+  ArrowLeft,
+  Loader2,
+  ShieldCheck,
+  Moon,
+  Sun,
+  ClipboardList,
+  Car,
+  Package,
+  Bot,
+  ArrowRight
+} from 'lucide-react'
 
-// Puedes reemplazar esta URL por una imagen local en tu carpeta public (ej: '/taller.jpg')
-const WORKSHOP_BG =
-  'https://images.unsplash.com/photo-1619642751034-765dfdf7c58e?auto=format&fit=crop&w=1400&q=80';
+// Misma clave que MenuInicio y la página pública: el tema se mantiene en todo el sistema
+const CLAVE_TEMA = 'temaMenuAutoAdmin'
 
-export default function Login({ onLoginSuccess }) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+const TEMAS = {
+  oscuro: {
+    fondo: '#070b14',
+    tarjeta: '#121a29',
+    borde: '#1f2b40',
+    texto: '#f8fafc',
+    secundario: '#94a3b8',
+    boton: '#162033',
+    campo: '#0d1424',
+    sombra: '0 24px 60px rgba(0, 0, 0, 0.45)',
+    insigniaFondo: '#111c30',
+    insigniaBorde: '#1e3254',
+    insigniaTexto: '#60a5fa',
+    brillo: 'rgba(37, 99, 235, 0.25)'
+  },
+  claro: {
+    fondo: '#f1f5f9',
+    tarjeta: '#ffffff',
+    borde: '#dbe3ee',
+    texto: '#0f172a',
+    secundario: '#64748b',
+    boton: '#e2e8f0',
+    campo: '#f8fafc',
+    sombra: '0 24px 60px rgba(15, 23, 42, 0.12)',
+    insigniaFondo: '#dbeafe',
+    insigniaBorde: '#bfdbfe',
+    insigniaTexto: '#1d4ed8',
+    brillo: 'rgba(37, 99, 235, 0.18)'
+  }
+}
+
+const FUNCIONES = [
+  { texto: 'Órdenes de trabajo y seguimiento', icono: ClipboardList },
+  { texto: 'Clientes y vehículos', icono: Car },
+  { texto: 'Inventario y cotizaciones', icono: Package },
+  { texto: 'Asistente administrativo con IA', icono: Bot }
+]
+
+function leerTemaInicial() {
+  try {
+    return localStorage.getItem(CLAVE_TEMA) === 'claro' ? 'claro' : 'oscuro'
+  } catch {
+    return 'oscuro'
+  }
+}
+
+function guardarTema(tema) {
+  try {
+    localStorage.setItem(CLAVE_TEMA, tema)
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
+
+const ESTILOS = `
+.lg-root {
+  min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
+  display: flex; flex-direction: column;
+  background:
+    radial-gradient(800px 420px at 12% -5%, var(--brillo), transparent 70%),
+    radial-gradient(700px 380px at 95% 105%, color-mix(in srgb, #0891b2 20%, transparent), transparent 70%),
+    var(--fondo);
+  color: var(--texto);
+  transition: background-color 0.25s ease, color 0.25s ease;
+  font-family: inherit;
+  overflow-x: clip;
+}
+.lg-root *, .lg-root *::before, .lg-root *::after { box-sizing: border-box; }
+.lg-root button, .lg-root input { font-family: inherit; -webkit-tap-highlight-color: transparent; }
+
+/* ---------- Barra superior ---------- */
+.lg-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 16px clamp(14px, 4vw, 40px);
+}
+.lg-volver, .lg-icono-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; border-radius: 10px;
+  border: 1px solid var(--borde); background-color: var(--tarjeta);
+  color: var(--texto); cursor: pointer; font-size: 13px; font-weight: 600;
+}
+.lg-volver { padding: 0 16px; }
+.lg-volver svg { color: #2563eb; }
+.lg-icono-btn { width: 44px; background-color: var(--boton); color: var(--secundario); }
+
+/* ---------- Contenido ---------- */
+.lg-centro {
+  flex: 1;
+  display: flex; align-items: center; justify-content: center;
+  padding: 8px clamp(14px, 4vw, 40px) 40px;
+}
+.lg-card {
+  width: 100%; max-width: 460px;
+  display: grid; grid-template-columns: 1fr;
+  background-color: var(--tarjeta);
+  border: 1px solid var(--borde);
+  border-radius: 24px;
+  box-shadow: var(--sombra);
+  overflow: hidden;
+}
+
+/* Panel de marca (solo pantallas amplias) */
+.lg-marca {
+  display: none;
+  position: relative; overflow: hidden;
+  padding: 40px 36px;
+  color: #ffffff;
+  background: linear-gradient(160deg, #0f2a63 0%, #1d4ed8 55%, #0891b2 130%);
+  flex-direction: column; justify-content: space-between; gap: 32px;
+}
+.lg-marca::before, .lg-marca::after {
+  content: ''; position: absolute; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+.lg-marca::before { width: 340px; height: 340px; right: -120px; top: -100px; }
+.lg-marca::after  { width: 240px; height: 240px; left: -90px; bottom: -80px; background: rgba(255, 255, 255, 0.04); }
+.lg-marca-logo { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
+.lg-logo {
+  width: 48px; height: 48px; border-radius: 14px; flex-shrink: 0;
+  background-color: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  display: flex; align-items: center; justify-content: center;
+}
+.lg-marca-logo strong { display: block; font-size: 24px; letter-spacing: -0.4px; line-height: 1.2; }
+.lg-marca-logo span { font-size: 13px; color: #cbd5e1; }
+.lg-marca-texto { position: relative; z-index: 1; }
+.lg-marca-texto h2 { margin: 0 0 10px; font-size: 26px; line-height: 1.25; letter-spacing: -0.4px; }
+.lg-marca-texto p { margin: 0 0 22px; font-size: 14px; line-height: 1.6; color: #dbeafe; }
+.lg-funciones { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.lg-funciones li {
+  display: flex; align-items: center; gap: 12px;
+  font-size: 14px; font-weight: 500;
+}
+.lg-funciones li div {
+  width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
+  background-color: rgba(255, 255, 255, 0.14);
+  display: flex; align-items: center; justify-content: center;
+}
+
+/* ---------- Formulario ---------- */
+.lg-form-panel { padding: clamp(26px, 5vw, 44px) clamp(20px, 5vw, 40px); }
+.lg-marca-movil { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+.lg-marca-movil .lg-logo { background-color: #2563eb; border: none; box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35); width: 44px; height: 44px; }
+.lg-marca-movil strong { display: block; font-size: 20px; letter-spacing: -0.4px; line-height: 1.2; }
+.lg-marca-movil span { font-size: 12px; color: var(--secundario); }
+
+.lg-insignia {
+  display: inline-flex; align-items: center; gap: 8px;
+  background-color: var(--insignia-fondo); border: 1px solid var(--insignia-borde);
+  color: var(--insignia-texto);
+  padding: 6px 12px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; margin-bottom: 14px;
+}
+.lg-form-panel h1 { margin: 0 0 8px; font-size: clamp(26px, 5vw, 32px); font-weight: 800; letter-spacing: -0.6px; line-height: 1.15; }
+.lg-subtitulo { margin: 0 0 26px; color: var(--secundario); font-size: 14px; line-height: 1.55; }
+
+.lg-form { display: grid; gap: 18px; }
+.lg-sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.lg-campo {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 52px; padding: 0 14px;
+  background-color: var(--campo); border: 1px solid var(--borde);
+  border-radius: 12px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.lg-campo:focus-within {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 4px color-mix(in srgb, #2563eb 20%, transparent);
+}
+.lg-campo > svg { color: var(--secundario); flex-shrink: 0; }
+.lg-campo input {
+  flex: 1; min-width: 0; width: 100%;
+  background: transparent; border: none; outline: none;
+  color: var(--texto); font-size: 15px;
+}
+.lg-campo input::placeholder { color: var(--secundario); opacity: 1; }
+/* evita el fondo amarillo/azul del autocompletado del navegador */
+.lg-campo input:-webkit-autofill {
+  -webkit-text-fill-color: var(--texto);
+  transition: background-color 9999s ease-out 0s;
+}
+.lg-ojo {
+  width: 40px; height: 40px; margin-right: -8px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: none; border: none; border-radius: 8px;
+  color: var(--secundario); cursor: pointer;
+}
+
+.lg-error {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 14px; border-radius: 12px; margin-bottom: 18px;
+  background-color: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #ef4444; font-size: 14px; line-height: 1.45;
+}
+.lg-error svg { flex-shrink: 0; margin-top: 1px; }
+
+.lg-enviar {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: 100%; min-height: 52px; margin-top: 6px;
+  border: none; border-radius: 12px;
+  background-color: #2563eb; color: #ffffff;
+  font-size: 15px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+  transition: background-color 0.2s ease, transform 0.1s ease;
+}
+.lg-enviar:active:not(:disabled) { transform: scale(0.98); }
+.lg-enviar:disabled { opacity: 0.65; cursor: not-allowed; }
+
+.lg-nota {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin: 22px 0 0; color: var(--secundario); font-size: 12px; text-align: center; line-height: 1.5;
+}
+.lg-nota svg { flex-shrink: 0; color: #059669; }
+
+.lg-girar { animation: lg-girar 0.9s linear infinite; }
+@keyframes lg-girar { to { transform: rotate(360deg); } }
+
+@media (hover: hover) {
+  .lg-volver:hover, .lg-icono-btn:hover { border-color: #2563eb; }
+  .lg-enviar:hover:not(:disabled) { background-color: #1d4ed8; }
+  .lg-ojo:hover { color: var(--texto); background-color: var(--boton); }
+}
+
+/* Escritorio: dos paneles */
+@media (min-width: 900px) {
+  .lg-card { max-width: 980px; grid-template-columns: 1.05fr 1fr; }
+  .lg-marca { display: flex; }
+  .lg-marca-movil { display: none; }
+  .lg-form-panel { display: flex; flex-direction: column; justify-content: center; }
+}
+
+@media (max-height: 640px) and (orientation: landscape) {
+  .lg-top { padding-block: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-root, .lg-campo, .lg-enviar { transition: none; }
+  .lg-girar { animation: none; }
+}
+`
+
+export default function Login({ onLoginSuccess, onVolver }) {
+  const [tema, setTema] = useState(leerTemaInicial)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [mostrarClave, setMostrarClave] = useState(false)
+  const [error, setError] = useState('')
+  const [cargando, setCargando] = useState(false)
+
+  const colores = TEMAS[tema]
+  const esOscuro = tema === 'oscuro'
+
+  const variablesTema = {
+    '--fondo': colores.fondo,
+    '--tarjeta': colores.tarjeta,
+    '--borde': colores.borde,
+    '--texto': colores.texto,
+    '--secundario': colores.secundario,
+    '--boton': colores.boton,
+    '--campo': colores.campo,
+    '--sombra': colores.sombra,
+    '--brillo': colores.brillo,
+    '--insignia-fondo': colores.insigniaFondo,
+    '--insignia-borde': colores.insigniaBorde,
+    '--insignia-texto': colores.insigniaTexto
+  }
+
+  const alternarTema = () => {
+    const nuevo = esOscuro ? 'claro' : 'oscuro'
+    setTema(nuevo)
+    guardarTema(nuevo)
+  }
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
+    e.preventDefault()
+    setError('')
+    setCargando(true)
 
     try {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
+        body: JSON.stringify({ email: email.trim(), password })
+      })
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}))
 
       if (!response.ok) {
-        throw new Error(data.error || 'Credenciales inválidas');
+        throw new Error(data.error || 'Credenciales inválidas')
       }
 
-      localStorage.setItem('token', data.token);
-      localStorage.setItem('user', JSON.stringify(data.user));
-      onLoginSuccess(data.user);
+      localStorage.setItem('token', data.token)
+      localStorage.setItem('user', JSON.stringify(data.user))
+      onLoginSuccess(data.user)
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'No se pudo iniciar sesión. Intenta nuevamente.')
     } finally {
-      setLoading(false);
+      setCargando(false)
     }
-  };
+  }
 
   return (
-    <div
-      style={{
-        position: 'relative',
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '24px',
-        overflow: 'hidden',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-      }}
-    >
-      {/* Fondo exterior difuminado con tinte azul oscuro AutoAdmin */}
-      <div
-        style={{
-          position: 'absolute',
-          inset: '-20px',
-          backgroundImage: `linear-gradient(135deg, rgba(15, 23, 42, 0.88), rgba(37, 99, 235, 0.65)), url(${WORKSHOP_BG})`,
-          backgroundSize: 'cover',
-          backgroundPosition: 'center',
-          filter: 'blur(10px)',
-          zIndex: 0,
-        }}
-      />
+    <div className="lg-root" style={variablesTema}>
+      <style>{ESTILOS}</style>
 
-      {/* Tarjeta principal responsive */}
-      <div className="login-card">
-        {/* Panel Izquierdo: Foto de taller con tinte + Branding */}
-        <div
-          className="login-left"
-          style={{
-            backgroundImage: `linear-gradient(160deg, rgba(30, 36, 51, 0.82), rgba(37, 99, 235, 0.55)), url(${WORKSHOP_BG})`,
-          }}
+      {/* BARRA SUPERIOR */}
+      <div className="lg-top">
+        {onVolver ? (
+          <button type="button" className="lg-volver" onClick={onVolver}>
+            <ArrowLeft size={16} />
+            Volver al inicio
+          </button>
+        ) : (
+          <span />
+        )}
+
+        <button
+          type="button"
+          className="lg-icono-btn"
+          onClick={alternarTema}
+          aria-label={esOscuro ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
         >
-          {/* Logo AutoAdmin arriba */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', zIndex: 2 }}>
-            <div
-              style={{
-                backgroundColor: '#2563eb',
-                padding: '12px',
-                borderRadius: '12px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 4px 12px rgba(37, 99, 235, 0.4)',
-              }}
-            >
-              <Wrench size={28} color="#ffffff" />
+          {esOscuro ? <Sun size={18} /> : <Moon size={18} />}
+        </button>
+      </div>
+
+      <div className="lg-centro">
+        <div className="lg-card">
+          {/* PANEL DE MARCA */}
+          <aside className="lg-marca" aria-hidden="true">
+            <div className="lg-marca-logo">
+              <div className="lg-logo">
+                <Wrench size={24} color="#ffffff" />
+              </div>
+              <div>
+                <strong>AutoAdmin</strong>
+                <span>Gestión Integral de Talleres Mecánicos</span>
+              </div>
             </div>
+
+            <div className="lg-marca-texto">
+              <h2>Control total de tu taller mecánico</h2>
+              <p>Todo lo que necesitas para administrar el día a día, en un solo lugar.</p>
+
+              <ul className="lg-funciones">
+                {FUNCIONES.map((f) => {
+                  const Icono = f.icono
+                  return (
+                    <li key={f.texto}>
+                      <div>
+                        <Icono size={17} />
+                      </div>
+                      {f.texto}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          </aside>
+
+          {/* FORMULARIO */}
+          <section className="lg-form-panel">
+            <div className="lg-marca-movil">
+              <div className="lg-logo">
+                <Wrench size={22} color="#ffffff" />
+              </div>
+              <div>
+                <strong>AutoAdmin</strong>
+                <span>Gestión Integral de Talleres Mecánicos</span>
+              </div>
+            </div>
+
             <div>
-              <h2 style={{ margin: 0, fontSize: '26px', fontWeight: '700', letterSpacing: '-0.5px' }}>
-                AutoAdmin
-              </h2>
-              <span style={{ fontSize: '14px', color: '#cbd5e1' }}>Gestión de Taller</span>
-            </div>
-          </div>
-
-          {/* Texto inferior */}
-          <div style={{ zIndex: 2 }}>
-            <h3 style={{ margin: '0 0 12px 0', fontSize: '26px', fontWeight: '600', lineHeight: 1.3 }}>
-              Control total de tu taller mecánico
-            </h3>
-            <p style={{ margin: 0, fontSize: '15px', color: '#e2e8f0', lineHeight: 1.6 }}>
-              Administra órdenes de trabajo, vehículos, clientes e inventario desde un solo lugar.
-            </p>
-          </div>
-
-          {/* Curva orgánica blanca (S-Wave) separando ambos paneles */}
-          <svg
-            className="login-wave"
-            viewBox="0 0 100 500"
-            preserveAspectRatio="none"
-            style={{
-              position: 'absolute',
-              top: 0,
-              right: '-1px',
-              height: '100%',
-              width: '105px',
-              zIndex: 1,
-              pointerEvents: 'none',
-            }}
-          >
-            <path
-              d="M 100 0 L 45 0 C -15 140, 115 340, 35 500 L 100 500 Z"
-              fill="#ffffff"
-            />
-          </svg>
-        </div>
-
-        {/* Panel Derecho: Formulario limpio */}
-        <div className="login-right">
-          <div style={{ textAlign: 'center', marginBottom: '40px' }}>
-            <h1
-              style={{
-                margin: '0 0 10px 0',
-                fontSize: '38px',
-                fontWeight: '600',
-                color: '#1e2433',
-                letterSpacing: '-0.5px',
-              }}
-            >
-              Bienvenido
-            </h1>
-            <p style={{ margin: 0, fontSize: '15px', color: '#94a3b8' }}>
-              Inicia sesión en tu cuenta para continuar
-            </p>
-          </div>
-
-          {error && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                backgroundColor: '#fef2f2',
-                border: '1px solid #fecaca',
-                color: '#dc2626',
-                padding: '12px 16px',
-                borderRadius: '9999px',
-                fontSize: '14px',
-                marginBottom: '24px',
-                justifyContent: 'center',
-              }}
-            >
-              <AlertCircle size={18} />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            {/* Input Correo estilo píldora */}
-            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-              <User size={20} color="#94a3b8" style={{ position: 'absolute', left: '20px' }} />
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Correo electrónico"
-                required
-                style={{
-                  width: '100%',
-                  padding: '15px 20px 15px 52px',
-                  fontSize: '15px',
-                  color: '#1e2433',
-                  backgroundColor: '#ffffff',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '9999px',
-                  outline: 'none',
-                  boxSizing: 'border-box',
-                }}
-              />
+              <div className="lg-insignia">
+                <ShieldCheck size={14} />
+                Acceso para personal autorizado
+              </div>
+              <h1>Bienvenido</h1>
+              <p className="lg-subtitulo">
+                Inicia sesión con tu cuenta para entrar al panel de gestión del taller.
+              </p>
             </div>
 
-            {/* Input Contraseña estilo píldora */}
-            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-              <Lock size={20} color="#94a3b8" style={{ position: 'absolute', left: '20px' }} />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Contraseña"
-                required
-                style={{
-                  width: '100%',
-                  padding: '15px 52px 15px 52px',
-                  fontSize: '15px',
-                  color: '#1e2433',
-                  backgroundColor: '#ffffff',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '9999px',
-                  outline: 'none',
-                  boxSizing: 'border-box',
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                style={{
-                  position: 'absolute',
-                  right: '16px',
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: '#94a3b8',
-                  display: 'flex',
-                  padding: '4px',
-                }}
-              >
-                {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
+            {error && (
+              <div className="lg-error" role="alert">
+                <AlertCircle size={18} />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <form className="lg-form" onSubmit={handleSubmit}>
+              <div className="lg-grupo">
+                <label htmlFor="lg-email" className="lg-sr">Correo electrónico</label>
+                <div className="lg-campo">
+                  <Mail size={19} />
+                  <input
+                    id="lg-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="Correo electrónico"
+                    autoComplete="username"
+                    autoFocus
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="lg-grupo">
+                <label htmlFor="lg-clave" className="lg-sr">Contraseña</label>
+                <div className="lg-campo">
+                  <Lock size={19} />
+                  <input
+                    id="lg-clave"
+                    type={mostrarClave ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Contraseña"
+                    autoComplete="current-password"
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="lg-ojo"
+                    onClick={() => setMostrarClave((v) => !v)}
+                    aria-label={mostrarClave ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  >
+                    {mostrarClave ? <EyeOff size={19} /> : <Eye size={19} />}
+                  </button>
+                </div>
+              </div>
+
+              <button type="submit" className="lg-enviar" disabled={cargando}>
+                {cargando ? (
+                  <>
+                    <Loader2 size={18} className="lg-girar" />
+                    Ingresando…
+                  </>
+                ) : (
+                  <>
+                    Ingresar
+                    <ArrowRight size={18} />
+                  </>
+                )}
               </button>
-            </div>
+            </form>
 
-            {/* Botón Ingresar estilo píldora centrado */}
-            <div style={{ display: 'flex', justifyContent: 'center', marginTop: '16px' }}>
-              <button
-                type="submit"
-                disabled={loading}
-                style={{
-                  padding: '14px 56px',
-                  backgroundColor: loading ? '#93c5fd' : '#2563eb',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '9999px',
-                  fontSize: '16px',
-                  fontWeight: '600',
-                  cursor: loading ? 'not-allowed' : 'pointer',
-                  boxShadow: '0 8px 18px rgba(37, 99, 235, 0.3)',
-                  transition: 'background-color 0.2s, transform 0.1s',
-                }}
-              >
-                {loading ? 'Ingresando...' : 'Ingresar'}
-              </button>
-            </div>
-          </form>
-
-          <p
-            style={{
-              textAlign: 'center',
-              marginTop: '40px',
-              marginBottom: 0,
-              fontSize: '13px',
-              color: '#94a3b8',
-            }}
-          >
-            AutoAdmin © 2026 · Sistema de Gestión Automotriz
-          </p>
+            <p className="lg-nota">
+              <ShieldCheck size={15} />
+              AutoAdmin © 2026 · Sistema de Gestión de Taller Mecánico
+            </p>
+          </section>
         </div>
       </div>
     </div>
-  );
+  )
 }

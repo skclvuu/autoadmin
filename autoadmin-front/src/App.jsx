@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { AlertTriangle, X } from 'lucide-react'
 import MenuInicio from './components/MenuInicio'
 import MenuLateralModulo from './components/MenuLateralModulo'
@@ -12,6 +12,7 @@ import Inventario from './components/Inventario'
 import Login from './components/Login'
 import Trabajadores from './components/Trabajadores'
 import ChatbotAdministrativo from './components/ChatbotAdministrativo'
+import LandingSeguimiento from './components/LandingSeguimiento'
 
 const MODULOS_POR_ROL = {
   administrador: [
@@ -63,6 +64,9 @@ function App() {
     }
   })
 
+  // false = se ve la página pública de seguimiento; true = se ve el login del personal
+  const [mostrarLogin, setMostrarLogin] = useState(false)
+
   const [vistaActual, setVistaActual] = useState(() => {
     return localStorage.getItem('vistaAutoAdmin') || null
   })
@@ -71,6 +75,12 @@ function App() {
     const vistaGuardada = localStorage.getItem('vistaAutoAdmin')
     return vistaGuardada ? (OPCION_INICIAL_POR_MODULO[vistaGuardada] || '') : ''
   })
+
+  // Control del botón "atrás" del navegador (ver efectos más abajo)
+  const proteccionAtrasRef = useRef(false)
+  const reforzadoRef = useRef(false)
+  const vistaRef = useRef(null)
+  vistaRef.current = vistaActual
 
   const [stockCriticoAlerta, setStockCriticoAlerta] = useState([])
   const [mostrarAlertaStock, setMostrarAlertaStock] = useState(false)
@@ -95,12 +105,76 @@ function App() {
     }
   }, [vistaActual])
 
+  // SIN SESIÓN: el botón "atrás" desde el login vuelve a la página pública
+  useEffect(() => {
+    if (user) return
+
+    const manejarRetrocesoPublico = (event) => {
+      setMostrarLogin(event.state?.login === true)
+    }
+
+    window.addEventListener('popstate', manejarRetrocesoPublico)
+    return () => window.removeEventListener('popstate', manejarRetrocesoPublico)
+  }, [user])
+
+  // CON SESIÓN: deja una entrada "tope" en el historial para que el botón "atrás"
+  // desde el menú de inicio no saque al usuario de la aplicación.
+  // Los navegadores (Chrome/Edge) se saltan las entradas creadas sin interacción del
+  // usuario, por eso se refuerza otra vez en el primer clic o tecla.
+  useEffect(() => {
+    if (!user) {
+      proteccionAtrasRef.current = false
+      reforzadoRef.current = false
+      return
+    }
+
+    if (!proteccionAtrasRef.current) {
+      proteccionAtrasRef.current = true
+      window.history.replaceState({ tope: true }, '')
+      window.history.pushState({ vista: vistaRef.current }, '')
+    }
+
+    const quitarEscuchas = () => {
+      window.removeEventListener('pointerdown', reforzar, true)
+      window.removeEventListener('keydown', reforzar, true)
+    }
+
+    function reforzar() {
+      quitarEscuchas()
+      if (reforzadoRef.current) return
+      reforzadoRef.current = true
+      if (window.history.state?.tope) return
+      window.history.replaceState({ tope: true }, '')
+      window.history.pushState({ vista: vistaRef.current }, '')
+    }
+
+    if (!reforzadoRef.current) {
+      window.addEventListener('pointerdown', reforzar, true)
+      window.addEventListener('keydown', reforzar, true)
+    }
+
+    return quitarEscuchas
+  }, [user])
+
   useEffect(() => {
     if (!user) return
 
     window.history.replaceState({ vista: vistaActual }, '')
 
     const manejarRetroceso = (event) => {
+      // Llegó al tope del historial: se queda en el menú de inicio
+      if (event.state?.tope) {
+        if (vistaRef.current) {
+          // venía de un módulo (p. ej. tras recargar): mostrar el menú
+          window.history.pushState({ vista: null }, '')
+          setVistaActual(null)
+        } else {
+          // ya estaba en el menú: avanzar de vuelta, sin sacar al usuario de la app
+          window.history.go(1)
+        }
+        return
+      }
+
       if (event.state && 'vista' in event.state) {
         const destino = event.state.vista
         if (!destino || tienePermisoModulo(user.rol, destino)) {
@@ -148,7 +222,21 @@ function App() {
     sessionStorage.removeItem('alertaStockVista')
     setMostrarAlertaStock(false)
     setVistaActual(null)
+    setMostrarLogin(false) // al cerrar sesión se vuelve a la página pública
     setUser(null)
+  }
+
+  const abrirLogin = () => {
+    window.history.pushState({ login: true }, '')
+    setMostrarLogin(true)
+  }
+
+  const cerrarLogin = () => {
+    if (window.history.state?.login) {
+      window.history.back() // el evento popstate oculta el login
+    } else {
+      setMostrarLogin(false)
+    }
   }
 
   const seleccionarVista = (nombre) => {
@@ -170,17 +258,27 @@ function App() {
     }
   }
 
+  // ---------- SIN SESIÓN ----------
   if (!user) {
-    return (
-      <Login
-        onLoginSuccess={(usuarioLogueado) => {
-          setVistaActual(null)
-          setUser(usuarioLogueado)
-        }}
-      />
-    )
+    // Login del personal (se abre desde "Acceso personal")
+    if (mostrarLogin) {
+      return (
+        <Login
+          onVolver={cerrarLogin}
+          onLoginSuccess={(usuarioLogueado) => {
+            setVistaActual(null)
+            setMostrarLogin(false)
+            setUser(usuarioLogueado)
+          }}
+        />
+      )
+    }
+
+    // Página pública: presentación + seguimiento por patente
+    return <LandingSeguimiento onIniciarSesion={abrirLogin} />
   }
 
+  // ---------- CON SESIÓN ----------
   if (!vistaActual) {
     return (
       <>
@@ -231,23 +329,23 @@ function App() {
 
       <ChatbotAdministrativo user={user} />
 
-      {/* Notificación Flotante (Toast) de Stock Crítico */}
-{mostrarAlertaStock && (
-  <div
-    style={{
-      position: 'fixed',
-      top: '24px',
-      right: '24px',
-      width: 'calc(100% - 32px)',
-      maxWidth: '370px',
-      backgroundColor: 'var(--bg-card)',
-      border: '1px solid #fecaca',
-      borderLeft: '4px solid #dc2626',
-      borderRadius: '12px',
-      padding: '16px',
-      boxShadow: '0 12px 28px rgba(15, 23, 42, 0.18)',
-      zIndex: 1100
-    }}
+      {/* Notificación flotante (toast) de stock crítico */}
+      {mostrarAlertaStock && (
+        <div
+          style={{
+            position: 'fixed',
+            top: '24px',
+            right: '24px',
+            width: 'calc(100% - 32px)',
+            maxWidth: '370px',
+            backgroundColor: 'var(--bg-card)',
+            border: '1px solid #fecaca',
+            borderLeft: '4px solid #dc2626',
+            borderRadius: '12px',
+            padding: '16px',
+            boxShadow: '0 12px 28px rgba(15, 23, 42, 0.18)',
+            zIndex: 1100
+          }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', marginBottom: '10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>

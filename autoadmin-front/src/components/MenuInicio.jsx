@@ -12,9 +12,11 @@ import {
   Sun,
   LogOut,
   ArrowRight,
-  SlidersHorizontal
+  SlidersHorizontal,
+  ShieldCheck
 } from 'lucide-react'
 
+// Misma clave que la página pública y el login: el tema se mantiene en todo el sistema
 const CLAVE_TEMA = 'temaMenuAutoAdmin'
 
 const MODULOS = [
@@ -76,11 +78,13 @@ const TEMAS = {
     texto: '#f8fafc',
     secundario: '#94a3b8',
     boton: '#162033',
-    hover: '#18243a',
+    campo: '#0d1424',
+    cabecera: 'rgba(7, 11, 20, 0.85)',
     sombra: '0 10px 24px rgba(0, 0, 0, 0.25)',
     insigniaFondo: '#111c30',
     insigniaBorde: '#1e3254',
-    insigniaTexto: '#60a5fa'
+    insigniaTexto: '#60a5fa',
+    brillo: 'rgba(37, 99, 235, 0.22)'
   },
   claro: {
     fondo: '#f1f5f9',
@@ -89,11 +93,13 @@ const TEMAS = {
     texto: '#0f172a',
     secundario: '#64748b',
     boton: '#e2e8f0',
-    hover: '#eff6ff',
-    sombra: '0 6px 18px rgba(15, 23, 42, 0.05)',
+    campo: '#f8fafc',
+    cabecera: 'rgba(241, 245, 249, 0.88)',
+    sombra: '0 6px 18px rgba(15, 23, 42, 0.06)',
     insigniaFondo: '#dbeafe',
     insigniaBorde: '#bfdbfe',
-    insigniaTexto: '#1d4ed8'
+    insigniaTexto: '#1d4ed8',
+    brillo: 'rgba(37, 99, 235, 0.16)'
   }
 }
 
@@ -123,58 +129,50 @@ const ESTILOS = `
   min-height: 100vh;
   min-height: 100dvh;
   width: 100%;
-  background-color: var(--fondo);
+  background:
+    radial-gradient(900px 420px at 50% -8%, var(--brillo), transparent 70%),
+    radial-gradient(700px 360px at 100% 100%, color-mix(in srgb, #0891b2 14%, transparent), transparent 70%),
+    var(--fondo);
   color: var(--texto);
   transition: background-color 0.25s ease, color 0.25s ease;
-  box-sizing: border-box;
   font-family: inherit;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 .mi-root *, .mi-root *::before, .mi-root *::after { box-sizing: border-box; }
 .mi-root button { font-family: inherit; -webkit-tap-highlight-color: transparent; }
 
-/* ---------- Encabezado ---------- */
+/* ---------- Encabezado fijo (igual que la página pública) ---------- */
 .mi-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 14px 16px;
-  flex-wrap: wrap;
-  padding: 16px clamp(14px, 4vw, 48px);
+  position: sticky; top: 0; z-index: 50;
+  background-color: var(--cabecera);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--borde);
+}
+.mi-header-fila {
+  max-width: 1240px; margin: 0 auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px clamp(14px, 4vw, 36px);
 }
 .mi-marca { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .mi-logo {
-  width: 44px; height: 44px; flex-shrink: 0;
+  width: 42px; height: 42px; flex-shrink: 0; border-radius: 12px;
   background-color: #2563eb;
-  border-radius: 12px;
-  display: flex; justify-content: center; align-items: center;
+  display: flex; align-items: center; justify-content: center;
   box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
 }
-.mi-titulo {
-  margin: 0; color: var(--texto);
-  font-size: 22px; font-weight: 700; letter-spacing: -0.4px; line-height: 1.2;
-}
+.mi-titulo { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.4px; line-height: 1.2; }
 .mi-subtitulo { display: block; color: var(--secundario); font-size: 12px; line-height: 1.3; }
 
-.mi-acciones { display: flex; align-items: center; gap: 12px; }
-.mi-tema {
-  display: flex; align-items: center; gap: 4px;
-  background-color: var(--boton);
-  border: 1px solid var(--borde);
-  padding: 4px; border-radius: 10px;
+.mi-acciones { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.mi-icono-btn {
+  width: 44px; height: 44px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--borde); background-color: var(--boton);
+  color: var(--secundario); cursor: pointer;
 }
-.mi-tema-btn {
-  display: flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 8px 12px; min-height: 36px;
-  border: none; border-radius: 8px;
-  background-color: transparent; color: var(--secundario);
-  cursor: pointer; font-size: 12px; font-weight: 600;
-}
-.mi-tema-btn[aria-pressed="true"] { background-color: #2563eb; color: #ffffff; }
 .mi-salir {
   display: flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 9px 14px; min-height: 44px;
+  min-height: 44px; padding: 9px 16px;
   border: 1px solid var(--borde); border-radius: 10px;
   background-color: var(--tarjeta); color: #ef4444;
   cursor: pointer; font-size: 13px; font-weight: 600; white-space: nowrap;
@@ -182,10 +180,10 @@ const ESTILOS = `
 
 /* ---------- Contenido ---------- */
 .mi-main {
-  width: 100%; max-width: 1240px; margin: 0 auto;
-  padding: clamp(24px, 5vw, 64px) clamp(14px, 4vw, 36px);
+  width: 100%; max-width: 1100px; margin: 0 auto;
+  padding: clamp(28px, 6vw, 72px) clamp(14px, 4vw, 36px);
   /* espacio extra abajo para que el botón flotante del chat no tape nada */
-  padding-bottom: calc(clamp(24px, 5vw, 64px) + 80px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(clamp(28px, 6vw, 72px) + 80px + env(safe-area-inset-bottom, 0px));
 }
 .mi-bienvenida { text-align: center; margin-bottom: clamp(24px, 4vw, 44px); }
 .mi-insignia {
@@ -197,18 +195,24 @@ const ESTILOS = `
   font-size: 12px; font-weight: 600; margin-bottom: 16px;
 }
 .mi-bienvenida h2 {
-  color: var(--texto);
-  font-size: clamp(24px, 5.5vw, 40px);
-  font-weight: 700; letter-spacing: -0.6px; line-height: 1.15;
-  margin: 0 0 10px;
+  font-size: clamp(26px, 6vw, 44px);
+  font-weight: 800; letter-spacing: -0.8px; line-height: 1.12;
+  margin: 0 0 12px;
 }
+.mi-bienvenida h2 em { font-style: normal; color: #2563eb; }
 .mi-bienvenida p {
   color: var(--secundario); font-size: 15px; line-height: 1.6;
-  margin: 0 auto; max-width: 620px;
+  margin: 0 auto; max-width: 580px;
 }
-.mi-bienvenida .mi-sesion {
-  font-size: 12px; margin-top: 12px; overflow-wrap: anywhere;
+.mi-sesion {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  margin-top: 16px !important;
+  padding: 7px 14px; border-radius: 999px;
+  background-color: var(--tarjeta); border: 1px solid var(--borde);
+  font-size: 12px !important; max-width: 100%;
+  overflow-wrap: anywhere;
 }
+.mi-sesion svg { color: #059669; flex-shrink: 0; }
 
 /* ---------- Cuadrícula: 2 columnas en celular ---------- */
 .mi-grid {
@@ -218,6 +222,7 @@ const ESTILOS = `
 }
 .mi-card {
   --c: #2563eb;
+  position: relative; overflow: hidden;
   min-height: 180px;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 8px; padding: 16px 10px;
@@ -228,6 +233,11 @@ const ESTILOS = `
   box-shadow: var(--sombra);
   transition: transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
   min-width: 0;
+}
+/* franja de color del módulo en la parte superior */
+.mi-card::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px;
+  background-color: var(--c); opacity: 0.85;
 }
 .mi-card:active { transform: scale(0.97); }
 .mi-card:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
@@ -263,22 +273,19 @@ const ESTILOS = `
 /* Solo en dispositivos con mouse: efecto hover (en táctil se "pega") */
 @media (hover: hover) {
   .mi-card:hover {
-    background-color: var(--hover);
+    background-color: color-mix(in srgb, var(--c) 7%, var(--tarjeta));
     border-color: var(--c);
     transform: translateY(-4px);
   }
-  .mi-tema-btn:not([aria-pressed="true"]):hover { color: var(--texto); }
+  .mi-icono-btn:hover { border-color: #2563eb; }
   .mi-salir:hover { border-color: #ef4444; }
 }
 
-/* ---------- Celulares chicos: encabezado en dos filas ---------- */
-@media (max-width: 560px) {
-  .mi-header { flex-direction: column; align-items: stretch; }
-  .mi-acciones { width: 100%; }
-  .mi-tema { flex: 1; }
-  .mi-tema-btn { flex: 1; }
-  .mi-salir { flex: 1; }
-  .mi-titulo { font-size: 20px; }
+/* ---------- Celulares ---------- */
+@media (max-width: 480px) {
+  .mi-subtitulo { display: none; }
+  .mi-salir { width: 44px; padding: 0; }
+  .mi-salir span { display: none; }
 }
 
 /* ---------- Celulares muy angostos (< 360px) ---------- */
@@ -287,7 +294,6 @@ const ESTILOS = `
   .mi-card { min-height: 160px; padding: 12px 8px; }
   .mi-icono { height: 46px; width: 46px; }
   .mi-card-desc { display: none; }
-  .mi-salir span { display: none; }
 }
 
 /* ---------- Tablet: tarjetas más grandes, aún 2 columnas ---------- */
@@ -325,10 +331,12 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }
   const [tema, setTema] = useState(leerTemaInicial)
 
   const colores = TEMAS[tema]
+  const esOscuro = tema === 'oscuro'
 
-  const cambiarTema = (nuevoTema) => {
-    setTema(nuevoTema)
-    guardarTema(nuevoTema)
+  const alternarTema = () => {
+    const nuevo = esOscuro ? 'claro' : 'oscuro'
+    setTema(nuevo)
+    guardarTema(nuevo)
   }
 
   const variablesTema = {
@@ -338,8 +346,10 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }
     '--texto': colores.texto,
     '--secundario': colores.secundario,
     '--boton': colores.boton,
-    '--hover': colores.hover,
+    '--campo': colores.campo,
+    '--cabecera': colores.cabecera,
     '--sombra': colores.sombra,
+    '--brillo': colores.brillo,
     '--insignia-fondo': colores.insigniaFondo,
     '--insignia-borde': colores.insigniaBorde,
     '--insignia-texto': colores.insigniaTexto
@@ -351,50 +361,38 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }
 
       {/* ENCABEZADO */}
       <header className="mi-header">
-        <div className="mi-marca">
-          <div className="mi-logo">
-            <Wrench size={22} color="#ffffff" />
+        <div className="mi-header-fila">
+          <div className="mi-marca">
+            <div className="mi-logo">
+              <Wrench size={22} color="#ffffff" />
+            </div>
+
+            <div style={{ minWidth: 0 }}>
+              <h1 className="mi-titulo">AutoAdmin</h1>
+              <span className="mi-subtitulo">Gestión Integral de Talleres Mecánicos</span>
+            </div>
           </div>
 
-          <div style={{ minWidth: 0 }}>
-            <h1 className="mi-titulo">AutoAdmin</h1>
-            <span className="mi-subtitulo">Gestión Integral de Talleres Mecánicos</span>
-          </div>
-        </div>
-
-        <div className="mi-acciones">
-          {/* SELECTOR DE TEMA */}
-          <div className="mi-tema" role="group" aria-label="Tema de la interfaz">
+          <div className="mi-acciones">
             <button
               type="button"
-              className="mi-tema-btn"
-              onClick={() => cambiarTema('oscuro')}
-              aria-pressed={tema === 'oscuro'}
+              className="mi-icono-btn"
+              onClick={alternarTema}
+              aria-label={esOscuro ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
             >
-              <Moon size={14} />
-              Oscuro
+              {esOscuro ? <Sun size={18} /> : <Moon size={18} />}
             </button>
 
             <button
               type="button"
-              className="mi-tema-btn"
-              onClick={() => cambiarTema('claro')}
-              aria-pressed={tema === 'claro'}
+              className="mi-salir"
+              onClick={onCerrarSesion}
+              aria-label="Cerrar sesión"
             >
-              <Sun size={14} />
-              Claro
+              <LogOut size={16} />
+              <span>Cerrar sesión</span>
             </button>
           </div>
-
-          <button
-            type="button"
-            className="mi-salir"
-            onClick={onCerrarSesion}
-            aria-label="Cerrar sesión"
-          >
-            <LogOut size={16} />
-            <span>Cerrar sesión</span>
-          </button>
         </div>
       </header>
 
@@ -407,7 +405,9 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }
             Centro de Gestión AutoAdmin
           </div>
 
-          <h2>Bienvenido a AutoAdmin</h2>
+          <h2>
+            Bienvenido a <em>AutoAdmin</em>
+          </h2>
 
           <p>
             Selecciona el módulo al que deseas ingresar para administrar las
@@ -415,8 +415,10 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }
           </p>
 
           <p className="mi-sesion">
-            Sesión: {user?.email || 'admin@autoadmin.cl'} ·{' '}
-            {user?.rol || 'Administrador'}
+            <ShieldCheck size={14} />
+            <span>
+              Sesión: {user?.email || 'admin@autoadmin.cl'} · {user?.rol || 'Administrador'}
+            </span>
           </p>
         </div>
 
