@@ -1,3 +1,4 @@
+import './authFetch'
 import { useState, useEffect, useRef } from 'react'
 import { AlertTriangle, X } from 'lucide-react'
 import MenuInicio from './components/MenuInicio'
@@ -48,9 +49,20 @@ const OPCION_INICIAL_POR_MODULO = {
   'Gestión de Personal': 'registrados'
 }
 
+// Roles en la base de datos: Administrador, Mecánico, Recepción.
+// Mecánico y Recepción usan por ahora la lista "secretaria"; si quieres restringir
+// al mecánico, crea una lista propia y apunta el alias hacia ella.
+const ALIAS_ROL = { recepcion: 'secretaria', mecanico: 'secretaria' }
+
 function tienePermisoModulo(rol, nombreModulo) {
-  const rolNormalizado = String(rol || '').trim().toLowerCase()
-  const permitidos = MODULOS_POR_ROL[rolNormalizado] || MODULOS_POR_ROL.administrador
+  const base = String(rol || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') // quita tildes: Mecánico -> mecanico
+  const clave = ALIAS_ROL[base] || base
+  // Rol desconocido => permisos mínimos (antes recibía los del administrador)
+  const permitidos = MODULOS_POR_ROL[clave] || MODULOS_POR_ROL.secretaria
   return permitidos.includes(nombreModulo)
 }
 

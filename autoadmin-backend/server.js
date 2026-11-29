@@ -1,7 +1,10 @@
 require('dotenv').config();
 const chatbotRoutes = require('./routes/chatbotRoutes');
 const express = require('express');
-const cors = require('cors');
+const {
+  helmet, corsConfig, limiteGeneral, limiteLogin,
+  limiteCorreos, limiteChatbot, verificarToken, soloRoles
+} = require('./middlewares/seguridad');
 const db = require('./db'); // Conexión a PostgreSQL (Pool de pg)
 const nodemailer = require('nodemailer');
 const path = require('path');
@@ -10,17 +13,51 @@ const authRoutes = require('./routes/authRoutes');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use('/api/seguimiento', require('./routes/seguimientoRoutes'))
-app.use(cors());
-app.use(express.json());
-app.use('/api/auth', authRoutes);
+if (!process.env.JWT_SECRET) {
+  console.error('Falta JWT_SECRET en el archivo .env');
+  process.exit(1);
+}
+
+// Roles con permisos de administración.
+// AJUSTA estos textos a lo que tu login guarda en el token (campo "rol").
+const ROLES_ADMIN = ['Administrador', 'Admin'];
+const soloAdmin = soloRoles(...ROLES_ADMIN);
+
+// Evita inyección de HTML en los correos
+const escapeHtml = (v) =>
+  String(v ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
 
 // ==========================================
-// SALUD Y PRUEBA DE BD
+// SEGURIDAD Y MIDDLEWARES GLOBALES
 // ==========================================
+app.set('trust proxy', 1); // útil si despliegas detrás de Render/Railway/Nginx
+app.use(helmet());
+app.use(corsConfig);
+app.use(express.json({ limit: '100kb' }));
+app.use('/api', limiteGeneral);
+
+// ==========================================
+// RUTAS PÚBLICAS (sin token)
+// ==========================================
+app.use('/api/auth/login', limiteLogin);
+app.use('/api/auth', authRoutes);
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
-app.get('/api/test-db', async (req, res) => {
+// Seguimiento público por patente (solo datos no sensibles; tiene su propio límite de consultas)
+app.use('/api/seguimiento', require('./routes/seguimientoRoutes'));
+
+// ==========================================
+// DESDE AQUÍ TODO /api EXIGE TOKEN
+// ==========================================
+app.use('/api', verificarToken);
+
+// ==========================================
+// PRUEBA DE BD (solo administrador)
+// ==========================================
+
+app.get('/api/test-db', soloAdmin, async (req, res) => {
   try {
     const result = await db.query('SELECT NOW() AS hora_actual');
     res.json({
@@ -48,7 +85,7 @@ app.get('/api/mecanicos', async (req, res) => {
   }
 });
 
-app.get('/api/trabajadores', async (req, res) => {
+app.get('/api/trabajadores', soloAdmin, async (req, res) => {
   try {
     const result = await db.query(`
       SELECT
@@ -70,7 +107,7 @@ app.get('/api/trabajadores', async (req, res) => {
   }
 });
 
-app.get('/api/trabajadores/historial', async (req, res) => {
+app.get('/api/trabajadores/historial', soloAdmin, async (req, res) => {
   try {
     const result = await db.query(`
       SELECT
@@ -91,7 +128,7 @@ app.get('/api/trabajadores/historial', async (req, res) => {
   }
 });
 
-app.post('/api/trabajadores', async (req, res) => {
+app.post('/api/trabajadores', soloAdmin, async (req, res) => {
   try {
     const { nombre, rut, cargo, correo, acceso, estado, activo } = req.body;
     const estaActivo =
@@ -136,7 +173,7 @@ app.post('/api/trabajadores', async (req, res) => {
   }
 });
 
-app.put('/api/trabajadores/:id', async (req, res) => {
+app.put('/api/trabajadores/:id', soloAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const { nombre, rut, cargo, correo, acceso, estado, activo } = req.body;
@@ -177,7 +214,7 @@ app.put('/api/trabajadores/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/trabajadores/:id', async (req, res) => {
+app.delete('/api/trabajadores/:id', soloAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const delRes = await db.query(
@@ -281,7 +318,7 @@ app.put('/api/inventario/:sku', async (req, res) => {
   }
 });
 
-app.delete('/api/inventario/:sku', async (req, res) => {
+app.delete('/api/inventario/:sku', soloAdmin, async (req, res) => {
   try {
     const { sku } = req.params;
     const result = await db.query('DELETE FROM repuesto WHERE codigo = $1 RETURNING id_repuesto', [sku]);
@@ -468,7 +505,7 @@ app.put('/api/clientes/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/clientes/:id', async (req, res) => {
+app.delete('/api/clientes/:id', soloAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const result = await db.query('DELETE FROM cliente WHERE id_cliente = $1 RETURNING id_cliente', [id]);
@@ -637,7 +674,7 @@ app.put('/api/vehiculos/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/vehiculos/:id', async (req, res) => {
+app.delete('/api/vehiculos/:id', soloAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const result = await db.query('DELETE FROM vehiculo WHERE id_vehiculo = $1 RETURNING id_vehiculo', [id]);
@@ -768,7 +805,7 @@ app.put('/api/ordenes/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/ordenes/:id', async (req, res) => {
+app.delete('/api/ordenes/:id', soloAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const result = await db.query('DELETE FROM orden_trabajo WHERE id_ot = $1 RETURNING id_ot', [id]);
@@ -876,7 +913,7 @@ app.put('/api/cotizaciones/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/cotizaciones/:id', async (req, res) => {
+app.delete('/api/cotizaciones/:id', soloAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const result = await db.query('DELETE FROM cotizacion WHERE id_cotizacion = $1 RETURNING id_cotizacion', [id]);
@@ -900,11 +937,31 @@ const crearTransporter = () => {
   });
 };
 
-app.post('/api/cotizaciones/:id/enviar', async (req, res) => {
+app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
   try {
     const { id } = req.params;
-    const { email, nombre_cliente, detalle, total } = req.body;
+    if (!/^\d+$/.test(id)) {
+      return res.status(400).json({ error: 'ID de cotización inválido' });
+    }
 
+    // Los datos salen de la BD, NO del body: así nadie puede mandar correos arbitrarios
+    const cotRes = await db.query(
+      `SELECT coti.detalle,
+              coti.total,
+              COALESCE(c.nombre_razon_social, coti.vehiculo_temporal, 'Cliente') AS nombre_cliente,
+              c.email
+       FROM cotizacion coti
+       LEFT JOIN vehiculo v ON coti.id_vehiculo = v.id_vehiculo
+       LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
+       WHERE coti.id_cotizacion = $1`,
+      [id]
+    );
+
+    if (cotRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Cotización no encontrada' });
+    }
+
+    const { detalle, total, nombre_cliente, email } = cotRes.rows[0];
     if (!email) {
       return res.status(400).json({ error: 'El cliente no tiene un email registrado' });
     }
@@ -922,10 +979,10 @@ app.post('/api/cotizaciones/:id/enviar', async (req, res) => {
         html: `
           <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
             <h2 style="color: #2563eb;">AutoAdmin - Taller Mecánico</h2>
-            <p>Hola <strong>${nombre_cliente || 'Cliente'}</strong>,</p>
+            <p>Hola <strong>${escapeHtml(nombre_cliente)}</strong>,</p>
             <p>Adjuntamos el detalle de su cotización solicitada:</p>
             <div style="background-color: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0;">
-              <p><strong>Detalle del servicio:</strong> ${detalle}</p>
+              <p><strong>Detalle del servicio:</strong> ${escapeHtml(detalle)}</p>
               <p><strong>Valor Neto:</strong> $${neto.toLocaleString('es-CL')}</p>
               <p><strong>IVA (19%):</strong> $${iva.toLocaleString('es-CL')}</p>
               <h3 style="color: #0f172a;">Total a Pagar: $${montoTotal.toLocaleString('es-CL')}</h3>
@@ -1022,9 +1079,9 @@ const enviarCorreoStockCritico = async (soloSiHayCriticos = true) => {
           .map(
             (item) => `
         <tr>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace;">${item.codigo}</td>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: 600;">${item.nombre}</td>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">${item.ubicacion || 'Sin ubicación'}</td>
+          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace;">${escapeHtml(item.codigo)}</td>
+          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: 600;">${escapeHtml(item.nombre)}</td>
+          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(item.ubicacion || 'Sin ubicación')}</td>
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; color: #dc2626; font-weight: 700; text-align: center;">${Number(item.stock_actual)}</td>
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: center;">${Number(item.stock_minimo)}</td>
         </tr>
@@ -1079,7 +1136,7 @@ cron.schedule(
   { timezone: 'America/Santiago' }
 );
 
-app.post('/api/notificaciones/correo-stock', async (req, res) => {
+app.post('/api/notificaciones/correo-stock', soloAdmin, limiteCorreos, async (req, res) => {
   try {
     const resultado = await enviarCorreoStockCritico(false);
     res.json({
@@ -1091,9 +1148,14 @@ app.post('/api/notificaciones/correo-stock', async (req, res) => {
     res.status(500).json({ error: error.message || 'Error al enviar el correo' });
   }
 });
-/// Ia
-app.use('/api/chatbot', chatbotRoutes); // mantiene /api/chatbot/preguntar y /api/chatbot/limpiar
-app.use('/api', chatbotRoutes);// FRONTEND (build de React servido por Express)
+// ==========================================
+// IA / CHATBOT (protegido por verificarToken)
+// ==========================================
+app.use('/api/chatbot', limiteChatbot, chatbotRoutes); // /api/chatbot/preguntar y /api/chatbot/limpiar
+app.use('/api', chatbotRoutes); // BORRA esta línea si tu frontend solo usa /api/chatbot/...
+
+// ==========================================
+// FRONTEND (build de React servido por Express)
 // ==========================================
 const publicDir = path.join(__dirname, 'public');
 app.use(express.static(publicDir));
@@ -1106,7 +1168,7 @@ app.use((req, res, next) => {
 // ==========================================
 // Movmiento mecanico
 // ==========================================
-app.get('/api/trabajadores/historial-ordenes', async (req, res) => {
+app.get('/api/trabajadores/historial-ordenes', soloAdmin, async (req, res) => {
   try {
     const result = await db.query(`
       SELECT
