@@ -2,6 +2,17 @@ const express = require('express');
 const db = require('../db');
 
 const router = express.Router();
+
+/* ------------------------------------------------------------------ */
+/* Utilidades                                                          */
+/* ------------------------------------------------------------------ */
+
+const EN_PRODUCCION = process.env.NODE_ENV === 'production';
+const MAX_HISTORIAL = 8;
+const MAX_USUARIOS_EN_MEMORIA = 500;
+const TIMEOUT_IA_MS = 8000;
+
+// Memoria simple por usuario (con límite para que no crezca sin control)
 const memoriaPorUsuario = new Map();
 
 function obtenerClaveUsuario(req) {
@@ -14,27 +25,368 @@ function obtenerClaveUsuario(req) {
   );
 }
 
-async function consultarGemini(prompt) {
-  if (!process.env.GEMINI_API_KEY) {
-    return null;
+function guardarMemoria(clave, pregunta, tipo) {
+  const historial = memoriaPorUsuario.get(clave) || [];
+  memoriaPorUsuario.delete(clave); // reinsertar = queda como el más reciente
+  memoriaPorUsuario.set(clave, [...historial.slice(-(MAX_HISTORIAL - 1)), { pregunta, tipo }]);
+
+  if (memoriaPorUsuario.size > MAX_USUARIOS_EN_MEMORIA) {
+    const masAntiguo = memoriaPorUsuario.keys().next().value;
+    memoriaPorUsuario.delete(masAntiguo);
   }
-
-  const { GoogleGenAI } = await import('@google/genai');
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-
-  const res = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: { temperature: 0.2 },
-  });
-
-  return (res.text || '').trim() || null;
 }
 
+// Quita tildes y pasa a minúsculas: "Atención" -> "atencion"
+function normalizar(texto) {
+  return String(texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function detectarIntencion(pregunta) {
+  const t = normalizar(pregunta);
+  if (/cotiz|presupuesto/.test(t)) return 'cotizaciones';
+  if (/inventario|stock|repuesto|agotad|alerta/.test(t)) return 'inventario';
+  if (/atencion|pendiente|urgente|prioridad|en proceso|por hacer/.test(t)) return 'atencion';
+  return 'estadisticas';
+}
+
+function responderError(res, contexto, error, mensajePublico) {
+  console.error(`Error en ${contexto}:`, error);
+  return res.status(500).json({
+    error: EN_PRODUCCION ? mensajePublico : `${mensajePublico} (${error.message})`,
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Gemini (nunca debe tumbar la respuesta si falla)                    */
+/* ------------------------------------------------------------------ */
+
+let clienteGemini = null;
+
+async function obtenerClienteGemini() {
+  if (!process.env.GEMINI_API_KEY) return null;
+  if (!clienteGemini) {
+    const { GoogleGenAI } = await import('@google/genai');
+    clienteGemini = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  }
+  return clienteGemini;
+}
+
+async function consultarGemini(prompt) {
+  try {
+    const ai = await obtenerClienteGemini();
+    if (!ai) return null;
+
+    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const llamada = ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: { temperature: 0.2 },
+    });
+
+    const timeout = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Gemini tardó demasiado')), TIMEOUT_IA_MS)
+    );
+
+    const res = await Promise.race([llamada, timeout]);
+    return (res.text || '').trim() || null;
+  } catch (error) {
+    console.warn('Gemini no disponible, se usa respuesta por defecto:', error.message);
+    return null;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Columnas reales de una tabla (evita errores "column does not exist") */
+/* ------------------------------------------------------------------ */
+
+const cacheColumnas = new Map();
+
+async function columnasDe(tabla) {
+  if (cacheColumnas.has(tabla)) return cacheColumnas.get(tabla);
+
+  const r = await db.query(
+    `SELECT column_name FROM information_schema.columns WHERE table_name = $1`,
+    [tabla]
+  );
+  const columnas = new Set(r.rows.map((x) => x.column_name));
+  if (columnas.size > 0) cacheColumnas.set(tabla, columnas);
+  return columnas;
+}
+
+/* ------------------------------------------------------------------ */
+/* Consultas reutilizables                                             */
+/* ------------------------------------------------------------------ */
+
+const FILTRO_STOCK_CRITICO = `COALESCE(stock_actual, 0) <= COALESCE(stock_minimo, 0)`;
+
+async function obtenerStockCritico(limite = 30) {
+  const [listaRes, totalesRes] = await Promise.all([
+    db.query(
+      `SELECT id_repuesto, codigo, nombre, stock_actual, stock_minimo, ubicacion
+       FROM repuesto
+       WHERE ${FILTRO_STOCK_CRITICO}
+       ORDER BY COALESCE(stock_actual, 0) ASC, id_repuesto ASC
+       LIMIT $1`,
+      [limite]
+    ),
+    db.query(
+      `SELECT
+         COUNT(*)::int AS total,
+         COUNT(*) FILTER (WHERE COALESCE(stock_actual, 0) <= 0)::int AS agotados,
+         COUNT(*) FILTER (WHERE COALESCE(stock_actual, 0) > 0)::int AS criticos
+       FROM repuesto
+       WHERE ${FILTRO_STOCK_CRITICO}`
+    ),
+  ]);
+
+  const repuestos = listaRes.rows.map((r) => {
+    const actual = Number(r.stock_actual || 0);
+    const minimo = Number(r.stock_minimo || 0);
+    return {
+      ...r,
+      critico: actual <= minimo,
+      unidades_para_superar_minimo: Math.max(0, minimo - actual + 1),
+    };
+  });
+
+  const t = totalesRes.rows[0] || {};
+  return {
+    repuestos,
+    total: Number(t.total || 0),
+    agotados: Number(t.agotados || 0),
+    criticos: Number(t.criticos || 0),
+    unidadesMostradas: repuestos.reduce((acc, r) => acc + Number(r.stock_actual || 0), 0),
+  };
+}
+
+async function obtenerEstadisticasOrdenes() {
+  // orden_trabajo no tiene id_cliente: el cliente se obtiene vía vehiculo
+  const r = await db.query(
+    `SELECT
+       COUNT(*)::int AS total_ordenes,
+       COUNT(DISTINCT ot.id_vehiculo)::int AS vehiculos_atendidos,
+       COUNT(DISTINCT v.id_cliente)::int AS clientes_atendidos,
+       COUNT(*) FILTER (WHERE LOWER(COALESCE(ot.estado, '')) LIKE '%termin%')::int AS terminadas,
+       COUNT(*) FILTER (WHERE LOWER(COALESCE(ot.estado, '')) LIKE '%pend%')::int AS pendientes,
+       COUNT(*) FILTER (WHERE LOWER(COALESCE(ot.estado, '')) LIKE '%proces%')::int AS en_proceso,
+       COUNT(*) FILTER (WHERE LOWER(COALESCE(ot.estado, '')) LIKE '%ingres%')::int AS ingresadas,
+       COALESCE(SUM(ot.total_estimado), 0)::numeric AS suma_estimada
+     FROM orden_trabajo ot
+     LEFT JOIN vehiculo v ON v.id_vehiculo = ot.id_vehiculo`
+  );
+  return r.rows[0] || {};
+}
+
+function armarResumenEstadistico(stats) {
+  const totalOrdenes = Number(stats.total_ordenes || 0);
+  const terminadas = Number(stats.terminadas || 0);
+  const conocidos =
+    terminadas +
+    Number(stats.pendientes || 0) +
+    Number(stats.en_proceso || 0) +
+    Number(stats.ingresadas || 0);
+
+  return {
+    ...stats,
+    otros_estados: Math.max(0, totalOrdenes - conocidos),
+    porcentaje_terminadas: totalOrdenes ? (terminadas / totalOrdenes) * 100 : 0,
+  };
+}
+
+const formatoCLP = (n) => `$${Number(n || 0).toLocaleString('es-CL')}`;
+
+/* ------------------------------------------------------------------ */
+/* Handlers por intención                                              */
+/* ------------------------------------------------------------------ */
+
+async function responderInventario() {
+  const { repuestos, total, agotados, criticos, unidadesMostradas } = await obtenerStockCritico(30);
+
+  let respuesta;
+  if (total === 0) {
+    respuesta = 'No hay repuestos en stock crítico ni agotados. Todo el inventario está sobre el mínimo.';
+  } else {
+    const resumenIa = await consultarGemini(
+      `Resume en 2 frases breves, en español y sin inventar datos, estas alertas de inventario de un taller mecánico: ${JSON.stringify(
+        repuestos.slice(0, 10)
+      )}`
+    );
+    respuesta =
+      resumenIa ||
+      `Se encontraron ${total} repuestos en stock crítico o agotado (${agotados} agotados y ${criticos} críticos).`;
+  }
+
+  return {
+    tipo: 'repuestos',
+    respuesta,
+    total,
+    truncado: total > repuestos.length,
+    repuestos,
+    resumen_inventario: {
+      total_repuestos: total,
+      repuestos_criticos: criticos,
+      repuestos_agotados: agotados,
+      unidades_totales: unidadesMostradas,
+    },
+  };
+}
+
+async function responderCotizaciones() {
+  const cols = await columnasDe('cotizacion');
+  if (cols.size === 0) {
+    return {
+      tipo: 'cotizaciones',
+      respuesta: 'No encontré la tabla de cotizaciones en la base de datos.',
+      total: 0,
+      truncado: false,
+      cotizaciones: [],
+      resumen_economico: { suma_total: 0, promedio_total: 0, mayor_total: 0, menor_total: 0 },
+    };
+  }
+
+  // Selecciona solo las columnas que existen; las que faltan salen como NULL
+  const deseadas = [
+    'id_cotizacion',
+    'fecha_cotizacion',
+    'estado',
+    'nombre_cliente',
+    'vehiculo',
+    'patente',
+    'total',
+  ];
+  const seleccion = deseadas.map((c) => (cols.has(c) ? `"${c}"` : `NULL AS "${c}"`)).join(', ');
+  const orden = cols.has('id_cotizacion') ? 'ORDER BY id_cotizacion DESC' : '';
+
+  const cotRes = await db.query(`SELECT ${seleccion} FROM cotizacion ${orden} LIMIT 25`);
+  const cotizaciones = cotRes.rows;
+  const totales = cotizaciones.map((c) => Number(c.total || 0));
+  const suma = totales.reduce((a, b) => a + b, 0);
+
+  return {
+    tipo: 'cotizaciones',
+    respuesta: cotizaciones.length
+      ? `Se consultaron ${cotizaciones.length} cotizaciones recientes por un total de ${formatoCLP(suma)}.`
+      : 'Aún no hay cotizaciones registradas en el sistema.',
+    total: cotizaciones.length,
+    truncado: cotizaciones.length >= 25,
+    cotizaciones,
+    resumen_economico: {
+      suma_total: suma,
+      promedio_total: totales.length ? Math.round(suma / totales.length) : 0,
+      mayor_total: totales.length ? Math.max(...totales) : 0,
+      menor_total: totales.length ? Math.min(...totales) : 0,
+    },
+  };
+}
+
+// "¿Qué necesita atención en el taller?": órdenes abiertas + stock crítico
+async function responderAtencion() {
+  const [abiertasRes, stats, stock] = await Promise.all([
+    db.query(
+      `SELECT
+         ot.id_ot AS numero_orden,
+         ot.fecha_ingreso AS fecha_servicio,
+         ot.estado,
+         ot.diagnostico AS trabajo,
+         ot.total_estimado,
+         v.patente,
+         v.marca,
+         v.modelo
+       FROM orden_trabajo ot
+       LEFT JOIN vehiculo v ON v.id_vehiculo = ot.id_vehiculo
+       WHERE LOWER(COALESCE(ot.estado, '')) ~ '(pend|proces|ingres)'
+       ORDER BY ot.fecha_ingreso ASC NULLS LAST, ot.id_ot ASC
+       LIMIT 25`
+    ),
+    obtenerEstadisticasOrdenes(),
+    obtenerStockCritico(10),
+  ]);
+
+  const abiertas = abiertasRes.rows;
+  const abiertasTotal =
+    Number(stats.pendientes || 0) + Number(stats.en_proceso || 0) + Number(stats.ingresadas || 0);
+
+  const datosParaIa = {
+    ordenes_abiertas: abiertasTotal,
+    pendientes: stats.pendientes,
+    en_proceso: stats.en_proceso,
+    ingresadas: stats.ingresadas,
+    repuestos_agotados: stock.agotados,
+    repuestos_criticos: stock.criticos,
+  };
+
+  const resumenIa =
+    abiertasTotal || stock.total
+      ? await consultarGemini(
+          `Eres el asistente de un taller mecánico. En máximo 3 frases, en español y sin inventar datos, indica qué requiere atención hoy según estos números: ${JSON.stringify(
+            datosParaIa
+          )}`
+        )
+      : null;
+
+  const respuestaBase =
+    abiertasTotal || stock.total
+      ? `Hay ${abiertasTotal} órdenes abiertas (${stats.pendientes || 0} pendientes, ${stats.en_proceso || 0} en proceso, ${stats.ingresadas || 0} ingresadas) y ${stock.total} repuestos en stock crítico o agotado.`
+      : 'Todo al día: no hay órdenes abiertas ni repuestos en stock crítico.';
+
+  return {
+    tipo: 'estadisticas',
+    respuesta: resumenIa || respuestaBase,
+    total: abiertas.length,
+    resumen_estadistico: armarResumenEstadistico(stats),
+    ordenes: abiertas,
+    repuestos_criticos: stock.repuestos,
+    resumen_inventario: {
+      total_repuestos: stock.total,
+      repuestos_criticos: stock.criticos,
+      repuestos_agotados: stock.agotados,
+      unidades_totales: stock.unidadesMostradas,
+    },
+  };
+}
+
+async function responderEstadisticas(pregunta) {
+  const [ordRes, stats] = await Promise.all([
+    db.query(
+      `SELECT id_ot AS numero_orden, fecha_ingreso AS fecha_servicio, estado,
+              diagnostico AS trabajo, total_estimado
+       FROM orden_trabajo
+       ORDER BY id_ot DESC
+       LIMIT 25`
+    ),
+    obtenerEstadisticasOrdenes(),
+  ]);
+
+  const resumen = armarResumenEstadistico(stats);
+
+  const resumenIa = await consultarGemini(
+    `Responde de forma breve y clara, en español y sin inventar datos, a esta consulta de un taller mecánico: "${pregunta}". Usa solo estos datos: ${JSON.stringify(
+      stats
+    )}`
+  );
+
+  return {
+    tipo: 'estadisticas',
+    respuesta:
+      resumenIa ||
+      `Hay ${resumen.total_ordenes || 0} órdenes registradas con un monto estimado acumulado de ${formatoCLP(
+        stats.suma_estimada
+      )}.`,
+    total: Number(resumen.total_ordenes || 0),
+    resumen_estadistico: resumen,
+    ordenes: ordRes.rows,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Rutas del chatbot                                                   */
+/* ------------------------------------------------------------------ */
+
 router.post('/limpiar', (req, res) => {
-  const clave = obtenerClaveUsuario(req);
-  memoriaPorUsuario.delete(clave);
+  memoriaPorUsuario.delete(obtenerClaveUsuario(req));
   return res.json({ contexto_limpiado: true });
 });
 
@@ -44,199 +396,81 @@ router.post('/preguntar', async (req, res) => {
     if (!pregunta) {
       return res.status(400).json({ error: 'Debes enviar una pregunta.' });
     }
-
-    const clave = obtenerClaveUsuario(req);
-    const historial = memoriaPorUsuario.get(clave) || [];
-    const textoLower = pregunta.toLowerCase();
-
-    // 1. Alertas de inventario / stock crítico
-    if (textoLower.includes('inventario') || textoLower.includes('stock') || textoLower.includes('alerta')) {
-      const repRes = await db.query(
-        `SELECT id_repuesto, codigo, nombre, stock_actual, stock_minimo, ubicacion
-         FROM repuesto
-         WHERE COALESCE(stock_actual, 0) <= COALESCE(stock_minimo, 0)
-         ORDER BY stock_actual ASC, id_repuesto ASC
-         LIMIT 30`
-      );
-
-      const repuestos = repRes.rows.map((r) => {
-        const actual = Number(r.stock_actual || 0);
-        const minimo = Number(r.stock_minimo || 0);
-        return {
-          ...r,
-          critico: actual <= minimo,
-          unidades_para_superar_minimo: Math.max(0, minimo - actual + 1),
-        };
-      });
-
-      const criticos = repuestos.filter((r) => r.stock_actual > 0 && r.critico).length;
-      const agotados = repuestos.filter((r) => r.stock_actual <= 0).length;
-
-      const resumenIa = await consultarGemini(
-        `Resume en 2 frases breves estas alertas de inventario de un taller mecánico: ${JSON.stringify(repuestos.slice(0, 10))}`
-      );
-
-      const payload = {
-        tipo: 'repuestos',
-        respuesta:
-          resumenIa ||
-          `Se encontraron ${repuestos.length} repuestos en stock crítico o agotado (${agotados} agotados y ${criticos} críticos).`,
-        total: repuestos.length,
-        truncado: repuestos.length >= 30,
-        repuestos,
-        resumen_inventario: {
-          total_repuestos: repuestos.length,
-          repuestos_criticos: criticos,
-          repuestos_agotados: agotados,
-          unidades_totales: repuestos.reduce((acc, item) => acc + Number(item.stock_actual || 0), 0),
-        },
-      };
-
-      memoriaPorUsuario.set(clave, [...historial.slice(-8), { pregunta, tipo: payload.tipo }]);
-      return res.json(payload);
+    if (pregunta.length > 500) {
+      return res.status(400).json({ error: 'La pregunta es demasiado larga (máximo 500 caracteres).' });
     }
 
-    // 2. Cotizaciones
-    if (textoLower.includes('cotiz')) {
-      const cotRes = await db.query(
-        `SELECT id_cotizacion, fecha_cotizacion, estado, nombre_cliente, vehiculo, patente, total
-         FROM cotizacion
-         ORDER BY id_cotizacion DESC
-         LIMIT 25`
-      );
-      const cotizaciones = cotRes.rows;
-      const totales = cotizaciones.map((c) => Number(c.total || 0));
-      const suma = totales.reduce((a, b) => a + b, 0);
-
-      const payload = {
-        tipo: 'cotizaciones',
-        respuesta: `Se consultaron ${cotizaciones.length} cotizaciones recientes en el sistema.`,
-        total: cotizaciones.length,
-        truncado: cotizaciones.length >= 25,
-        cotizaciones,
-        resumen_economico: {
-          suma_total: suma,
-          promedio_total: totales.length ? Math.round(suma / totales.length) : 0,
-          mayor_total: totales.length ? Math.max(...totales) : 0,
-          menor_total: totales.length ? Math.min(...totales) : 0,
-        },
-      };
-
-      memoriaPorUsuario.set(clave, [...historial.slice(-8), { pregunta, tipo: payload.tipo }]);
-      return res.json(payload);
-    }
-
-    // 3. Órdenes / actividad / finanzas
-    const [ordRes, statsRes] = await Promise.all([
-      db.query(
-        `SELECT id_ot AS numero_orden, fecha_ingreso AS fecha_servicio, estado, diagnostico AS trabajo, total_estimado
-         FROM orden_trabajo
-         ORDER BY id_ot DESC
-         LIMIT 25`
-      ),
-      db.query(
-        `SELECT
-           COUNT(*)::int AS total_ordenes,
-           COUNT(DISTINCT id_vehiculo)::int AS vehiculos_atendidos,
-           COUNT(DISTINCT id_cliente)::int AS clientes_atendidos,
-           COUNT(*) FILTER (WHERE LOWER(COALESCE(estado, '')) LIKE '%termin%')::int AS terminadas,
-           COUNT(*) FILTER (WHERE LOWER(COALESCE(estado, '')) LIKE '%pend%')::int AS pendientes,
-           COUNT(*) FILTER (WHERE LOWER(COALESCE(estado, '')) LIKE '%proces%')::int AS en_proceso,
-           COUNT(*) FILTER (WHERE LOWER(COALESCE(estado, '')) LIKE '%ingres%')::int AS ingresadas,
-           COALESCE(SUM(total_estimado), 0)::numeric AS suma_estimada
-         FROM orden_trabajo`
-      ),
-    ]);
-
-    const stats = statsRes.rows[0] || {};
-    const totalOrdenes = Number(stats.total_ordenes || 0);
-    const terminadas = Number(stats.terminadas || 0);
-    const conocidos =
-      terminadas +
-      Number(stats.pendientes || 0) +
-      Number(stats.en_proceso || 0) +
-      Number(stats.ingresadas || 0);
-
-    const resumenIa = await consultarGemini(
-      `Responde de forma breve y clara en español a esta consulta del taller "${pregunta}" usando estos datos: ${JSON.stringify(stats)}`
-    );
-
-    const payload = {
-      tipo: 'estadisticas',
-      respuesta:
-        resumenIa ||
-        `Hay ${totalOrdenes} órdenes registradas con un monto estimado acumulado de $${Number(stats.suma_estimada || 0).toLocaleString('es-CL')}.`,
-      total: totalOrdenes,
-      resumen_estadistico: {
-        ...stats,
-        otros_estados: Math.max(0, totalOrdenes - conocidos),
-        porcentaje_terminadas: totalOrdenes ? (terminadas / totalOrdenes) * 100 : 0,
-      },
-      ordenes: ordRes.rows,
+    const manejadores = {
+      inventario: responderInventario,
+      cotizaciones: responderCotizaciones,
+      atencion: responderAtencion,
+      estadisticas: () => responderEstadisticas(pregunta),
     };
 
-    memoriaPorUsuario.set(clave, [...historial.slice(-8), { pregunta, tipo: payload.tipo }]);
+    const payload = await manejadores[detectarIntencion(pregunta)]();
+
+    guardarMemoria(obtenerClaveUsuario(req), pregunta, payload.tipo);
     return res.json(payload);
   } catch (error) {
-    console.error('Error en /api/chatbot/preguntar:', error);
-    return res.status(500).json({ error: error.message || 'Error al procesar la consulta del chatbot.' });
+    return responderError(res, '/api/chatbot/preguntar', error, 'Error al procesar la consulta del chatbot.');
   }
 });
+
+/* ------------------------------------------------------------------ */
+/* Consulta por patente + IA                                           */
+/* ------------------------------------------------------------------ */
+
+// Acepta "ab-cd-12", "AB CD 12", etc.
+const limpiarPatente = (valor) => String(valor || '').replace(/[\s-]/g, '').toUpperCase();
+
+const BUSCAR_VEHICULO_SQL = `UPPER(REPLACE(REPLACE(TRIM(v.patente), '-', ''), ' ', '')) = $1`;
+
 router.post('/patente/recomendacion-ia', async (req, res) => {
   try {
-    const { vehiculo, cliente, ordenes } = req.body || {}
-    const listaOrdenes = Array.isArray(ordenes) ? ordenes : []
+    const { vehiculo, cliente, ordenes } = req.body || {};
+    const listaOrdenes = Array.isArray(ordenes) ? ordenes : [];
+
+    // Solo se envía lo necesario a la IA (sin datos de contacto del cliente)
+    const clienteSeguro = cliente ? { nombre: cliente.nombre || cliente.nombre_cliente } : null;
 
     const resumen = await consultarGemini(
-      `Eres asistente técnico de un taller mecánico en Chile. Redacta una recomendación breve (máximo 3 oraciones, en español, sin inventar datos) sobre revisión y mantenimiento preventivo para este vehículo: ${JSON.stringify({ vehiculo, cliente, ordenes: listaOrdenes.slice(0, 10) })}`
-    )
+      `Eres asistente técnico de un taller mecánico en Chile. Redacta una recomendación breve (máximo 3 oraciones, en español, sin inventar datos) sobre revisión y mantenimiento preventivo para este vehículo: ${JSON.stringify(
+        { vehiculo, cliente: clienteSeguro, ordenes: listaOrdenes.slice(0, 10) }
+      )}`
+    );
 
-    return res.json({ recomendacion: resumen || null })
+    return res.json({ recomendacion: resumen || null });
   } catch (error) {
-    console.error('Error en /api/patente/recomendacion-ia:', error)
-    return res.status(500).json({ error: 'No se pudo generar la recomendación IA.' })
+    return responderError(res, '/patente/recomendacion-ia', error, 'No se pudo generar la recomendación IA.');
   }
-})
-// GET /api/consulta/:patente
+});
+
+// GET /consulta/:patente
 router.get('/consulta/:patente', async (req, res) => {
   try {
-    const patenteBuscada = String(req.params.patente || '').trim().toUpperCase();
+    const patenteBuscada = limpiarPatente(req.params.patente);
     if (!patenteBuscada) {
       return res.status(400).json({ error: 'Debes indicar una patente.' });
     }
 
     const vehRes = await db.query(
       `SELECT
-         v.id_vehiculo,
-         v.patente,
-         v.marca,
-         v.modelo,
-         v.anio,
-         c.nombre AS nombre_cliente,
-         c.rut,
-         c.telefono,
-         c.email
+         v.id_vehiculo, v.patente, v.marca, v.modelo, v.anio,
+         c.nombre AS nombre_cliente, c.rut, c.telefono, c.email
        FROM vehiculo v
        LEFT JOIN cliente c ON c.id_cliente = v.id_cliente
-       WHERE UPPER(TRIM(v.patente)) = $1
+       WHERE ${BUSCAR_VEHICULO_SQL}
        LIMIT 1`,
       [patenteBuscada]
     );
 
     if (!vehRes.rows.length) {
-      return res.status(404).json({
-        error: `No se encontró un vehículo con la patente ${patenteBuscada}.`
-      });
+      return res.status(404).json({ error: `No se encontró un vehículo con la patente ${patenteBuscada}.` });
     }
 
     const vehiculo = vehRes.rows[0];
     const histRes = await db.query(
-      `SELECT
-         id_ot AS id_orden,
-         fecha_ingreso,
-         diagnostico AS descripcion_falla,
-         total_estimado,
-         estado
+      `SELECT id_ot AS id_orden, fecha_ingreso, diagnostico AS descripcion_falla, total_estimado, estado
        FROM orden_trabajo
        WHERE id_vehiculo = $1
        ORDER BY fecha_ingreso DESC NULLS LAST, id_ot DESC
@@ -244,28 +478,24 @@ router.get('/consulta/:patente', async (req, res) => {
       [vehiculo.id_vehiculo]
     );
 
-    return res.json({
-      vehiculo,
-      historial: histRes.rows
-    });
+    return res.json({ vehiculo, historial: histRes.rows });
   } catch (error) {
-    console.error('Error en GET /api/consulta/:patente:', error);
-    return res.status(500).json({ error: 'Error al consultar la patente.' });
+    return responderError(res, 'GET /consulta/:patente', error, 'Error al consultar la patente.');
   }
 });
 
-// POST /api/ia/analizar-vehiculo
+// POST /ia/analizar-vehiculo
 router.post('/ia/analizar-vehiculo', async (req, res) => {
   try {
-    const patenteBuscada = String(req.body?.patente || '').trim().toUpperCase();
+    const patenteBuscada = limpiarPatente(req.body?.patente);
     if (!patenteBuscada) {
       return res.status(400).json({ error: 'Falta la patente del vehículo.' });
     }
 
     const vehRes = await db.query(
-      `SELECT id_vehiculo, patente, marca, modelo, anio
-       FROM vehiculo
-       WHERE UPPER(TRIM(patente)) = $1
+      `SELECT v.id_vehiculo, v.patente, v.marca, v.modelo, v.anio
+       FROM vehiculo v
+       WHERE ${BUSCAR_VEHICULO_SQL}
        LIMIT 1`,
       [patenteBuscada]
     );
@@ -297,9 +527,9 @@ router.post('/ia/analizar-vehiculo', async (req, res) => {
         patente: vehiculo.patente,
         marca: vehiculo.marca,
         modelo: vehiculo.modelo,
-        anio: vehiculo.anio
+        anio: vehiculo.anio,
       })}`,
-      `Órdenes: ${JSON.stringify(ordenes)}`
+      `Órdenes: ${JSON.stringify(ordenes)}`,
     ].join('\n');
 
     const textoIA = await consultarGemini(prompt);
@@ -311,11 +541,11 @@ router.post('/ia/analizar-vehiculo', async (req, res) => {
       analisis,
       modelo,
       ordenes_analizadas: ordenes.length,
-      fecha_analisis: new Date().toISOString()
+      fecha_analisis: new Date().toISOString(),
     });
   } catch (error) {
-    console.error('Error en POST /api/ia/analizar-vehiculo:', error);
-    return res.status(500).json({ error: 'Error al generar el análisis con IA.' });
+    return responderError(res, 'POST /ia/analizar-vehiculo', error, 'Error al generar el análisis con IA.');
   }
 });
+
 module.exports = router;

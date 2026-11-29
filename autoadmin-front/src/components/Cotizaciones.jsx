@@ -112,7 +112,7 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
     }
   }
 
-const buscarDatosClienteExtra = async (coti) => {
+  const buscarDatosClienteExtra = async (coti) => {
     const vehLocal = vehiculos.find(
       (v) => String(v.patente || '').trim().toUpperCase() === String(coti.patente || '').trim().toUpperCase()
     )
@@ -281,7 +281,7 @@ const buscarDatosClienteExtra = async (coti) => {
           <meta charset="UTF-8" />
           <title>Cotización #${coti.id_cotizacion}</title>
           <style>
-            @page { size: letter; margin: 14mm 16mm; }
+            @page { size: letter; margin: 10mm 14mm; }
             * { box-sizing: border-box; }
             body {
               font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
@@ -296,26 +296,25 @@ const buscarDatosClienteExtra = async (coti) => {
               width: 100%;
               max-width: 760px;
               margin: 0 auto;
-              min-height: 960px;
               display: flex;
               flex-direction: column;
-              justify-content: space-between;
+              gap: 14px;
             }
             .header-row {
               display: flex;
               justify-content: space-between;
               align-items: flex-start;
-              gap: 20px;
-              margin-bottom: 18px;
+              gap: 16px;
+              margin-bottom: 10px;
             }
             .brand-left {
               display: flex;
               align-items: flex-start;
-              gap: 14px;
+              gap: 12px;
             }
             .logo-img {
-              width: 84px;
-              height: 62px;
+              width: 76px;
+              height: 56px;
               object-fit: cover;
               border-radius: 6px;
               background: #0f172a;
@@ -324,43 +323,44 @@ const buscarDatosClienteExtra = async (coti) => {
             }
             .brand-name {
               margin: 0;
-              font-size: 26px;
+              font-size: 24px;
               font-weight: 800;
               color: #b91c1c;
               line-height: 1.1;
             }
             .brand-sub {
-              margin: 6px 0 2px 0;
-              font-size: 13px;
+              margin: 4px 0 2px 0;
+              font-size: 12.5px;
               font-weight: 700;
               color: #1e293b;
             }
             .brand-desc {
               margin: 0;
-              font-size: 12px;
+              font-size: 11.5px;
               color: #475569;
             }
             .quote-box {
-              width: 245px;
+              width: 230px;
               border: 1.5px solid #dc2626;
-              padding: 12px 14px;
+              padding: 9px 12px;
               text-align: center;
               background: #ffffff;
+              flex-shrink: 0;
             }
             .quote-title {
-              font-size: 12px;
+              font-size: 11px;
               font-weight: 800;
               color: #b91c1c;
               letter-spacing: 0.04em;
             }
             .quote-num {
-              font-size: 22px;
+              font-size: 20px;
               font-weight: 800;
               color: #dc2626;
-              margin: 6px 0;
+              margin: 3px 0;
             }
             .quote-note {
-              font-size: 10px;
+              font-size: 9.5px;
               font-weight: 700;
               color: #b91c1c;
               letter-spacing: 0.03em;
@@ -368,33 +368,33 @@ const buscarDatosClienteExtra = async (coti) => {
             .divider {
               border: none;
               border-top: 1px solid #fca5a5;
-              margin: 0 0 10px 0;
+              margin: 0 0 8px 0;
             }
             .date-line {
               text-align: right;
-              font-size: 12px;
+              font-size: 11.5px;
               font-weight: 700;
               color: #0f172a;
-              margin-bottom: 22px;
+              margin-bottom: 14px;
             }
             .two-cols {
               display: grid;
               grid-template-columns: 1fr 1fr;
-              gap: 32px;
-              margin-bottom: 24px;
+              gap: 24px;
+              margin-bottom: 16px;
             }
             .col-heading {
-              margin: 0 0 10px 0;
-              font-size: 12px;
+              margin: 0 0 8px 0;
+              font-size: 11.5px;
               font-weight: 800;
               color: #b91c1c;
               text-transform: uppercase;
               letter-spacing: 0.03em;
             }
             .meta-item {
-              font-size: 12.5px;
+              font-size: 12px;
               color: #1e293b;
-              margin-bottom: 6px;
+              margin-bottom: 4px;
             }
             .meta-item strong {
               color: #0f172a;
@@ -402,32 +402,32 @@ const buscarDatosClienteExtra = async (coti) => {
             table.items-table {
               width: 100%;
               border-collapse: collapse;
-              margin-bottom: 24px;
+              margin-bottom: 16px;
               border: 1px solid #fecaca;
             }
             table.items-table thead tr.banner-row th {
               background: #991b1b;
               color: #ffffff;
-              font-size: 12px;
+              font-size: 11.5px;
               font-weight: 700;
               text-align: center;
-              padding: 9px 10px;
+              padding: 7px 10px;
               letter-spacing: 0.04em;
             }
             table.items-table thead tr.cols-row th {
               background: #fef2f2;
               color: #991b1b;
-              font-size: 12px;
+              font-size: 11.5px;
               font-weight: 700;
-              padding: 9px 12px;
+              padding: 7px 10px;
               border: 1px solid #fecaca;
               text-align: left;
             }
             table.items-table thead tr.cols-row th.center { text-align: center; }
             table.items-table thead tr.cols-row th.right { text-align: right; }
             table.items-table tbody td {
-              padding: 10px 12px;
-              font-size: 12.5px;
+              padding: 8px 10px;
+              font-size: 12px;
               border: 1px solid #fecaca;
               color: #1e293b;
             }
@@ -436,47 +436,50 @@ const buscarDatosClienteExtra = async (coti) => {
             table.items-table tbody td.bold { font-weight: 700; color: #0f172a; }
             .obs-box {
               border: 1px solid #fecaca;
-              padding: 16px 20px 38px 20px;
+              padding: 12px 16px 18px 16px;
               background: #ffffff;
-              margin-bottom: 24px;
+              margin-bottom: 4px;
+              break-inside: avoid;
             }
             .obs-title {
               text-align: center;
-              font-size: 12px;
+              font-size: 11.5px;
               font-weight: 800;
               color: #0f172a;
-              margin-bottom: 14px;
+              margin-bottom: 8px;
               letter-spacing: 0.03em;
             }
             .obs-body {
               margin: 0;
-              font-size: 12.5px;
+              font-size: 12px;
               color: #1e293b;
-              line-height: 1.5;
+              line-height: 1.45;
             }
             .bottom-section {
               display: flex;
               justify-content: space-between;
               align-items: flex-end;
-              gap: 24px;
-              padding-top: 24px;
+              gap: 20px;
+              padding-top: 8px;
+              break-inside: avoid;
+              page-break-inside: avoid;
             }
             .legal-note {
               font-size: 11px;
               color: #334155;
-              line-height: 1.55;
+              line-height: 1.5;
             }
             .legal-note strong {
               color: #0f172a;
             }
             table.totals-table {
-              width: 245px;
+              width: 235px;
               border-collapse: collapse;
               border: 1px solid #fecaca;
               flex-shrink: 0;
             }
             table.totals-table td {
-              padding: 8px 12px;
+              padding: 7px 11px;
               font-size: 12px;
               border-bottom: 1px solid #fecaca;
               color: #0f172a;
@@ -493,7 +496,7 @@ const buscarDatosClienteExtra = async (coti) => {
               background: #991b1b;
               color: #ffffff;
               font-weight: 800;
-              font-size: 13px;
+              font-size: 12.5px;
               border-bottom: none;
             }
           </style>
@@ -568,7 +571,6 @@ const buscarDatosClienteExtra = async (coti) => {
                 <div><strong>AutoAdmin - Cotización de servicio</strong></div>
                 <div>Documento referencial de presupuesto.</div>
                 <div>No constituye factura ni comprobante de pago.</div>
-                <div>Valores expresados en pesos chilenos.</div>
               </div>
 
               <table class="totals-table">
@@ -1069,5 +1071,5 @@ const buscarDatosClienteExtra = async (coti) => {
       {renderFormularioNueva()}
       {renderTablaCotizaciones(false)}
     </>
-  ) 
+  )
 }

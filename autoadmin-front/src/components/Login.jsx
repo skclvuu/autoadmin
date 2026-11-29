@@ -178,7 +178,7 @@ export default function Login({ onLoginSuccess }) {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@autoadmin.cl"
+                placeholder="Correo electrónico"
                 required
                 style={{
                   width: '100%',
@@ -201,7 +201,7 @@ export default function Login({ onLoginSuccess }) {
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••••"
+                placeholder="Contraseña"
                 required
                 style={{
                   width: '100%',

@@ -68,6 +68,35 @@ const MODULOS = [
   }
 ]
 
+const TEMAS = {
+  oscuro: {
+    fondo: '#070b14',
+    tarjeta: '#121a29',
+    borde: '#1f2b40',
+    texto: '#f8fafc',
+    secundario: '#94a3b8',
+    boton: '#162033',
+    hover: '#18243a',
+    sombra: '0 10px 24px rgba(0, 0, 0, 0.25)',
+    insigniaFondo: '#111c30',
+    insigniaBorde: '#1e3254',
+    insigniaTexto: '#60a5fa'
+  },
+  claro: {
+    fondo: '#f1f5f9',
+    tarjeta: '#ffffff',
+    borde: '#dbe3ee',
+    texto: '#0f172a',
+    secundario: '#64748b',
+    boton: '#e2e8f0',
+    hover: '#eff6ff',
+    sombra: '0 6px 18px rgba(15, 23, 42, 0.05)',
+    insigniaFondo: '#dbeafe',
+    insigniaBorde: '#bfdbfe',
+    insigniaTexto: '#1d4ed8'
+  }
+}
+
 function leerTemaInicial() {
   try {
     return localStorage.getItem(CLAVE_TEMA) === 'claro' ? 'claro' : 'oscuro'
@@ -84,125 +113,263 @@ function guardarTema(tema) {
   }
 }
 
+/*
+  Los estilos viven en CSS (no inline) porque los media queries y :hover
+  no se pueden hacer con style={{}}. Los colores del tema llegan como
+  variables CSS desde el contenedor raíz.
+*/
+const ESTILOS = `
+.mi-root {
+  min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
+  background-color: var(--fondo);
+  color: var(--texto);
+  transition: background-color 0.25s ease, color 0.25s ease;
+  box-sizing: border-box;
+  font-family: inherit;
+  overflow-x: hidden;
+}
+.mi-root *, .mi-root *::before, .mi-root *::after { box-sizing: border-box; }
+.mi-root button { font-family: inherit; -webkit-tap-highlight-color: transparent; }
+
+/* ---------- Encabezado ---------- */
+.mi-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px 16px;
+  flex-wrap: wrap;
+  padding: 16px clamp(14px, 4vw, 48px);
+  border-bottom: 1px solid var(--borde);
+}
+.mi-marca { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mi-logo {
+  width: 44px; height: 44px; flex-shrink: 0;
+  background-color: #2563eb;
+  border-radius: 12px;
+  display: flex; justify-content: center; align-items: center;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
+}
+.mi-titulo {
+  margin: 0; color: var(--texto);
+  font-size: 22px; font-weight: 700; letter-spacing: -0.4px; line-height: 1.2;
+}
+.mi-subtitulo { display: block; color: var(--secundario); font-size: 12px; line-height: 1.3; }
+
+.mi-acciones { display: flex; align-items: center; gap: 12px; }
+.mi-tema {
+  display: flex; align-items: center; gap: 4px;
+  background-color: var(--boton);
+  border: 1px solid var(--borde);
+  padding: 4px; border-radius: 10px;
+}
+.mi-tema-btn {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 12px; min-height: 36px;
+  border: none; border-radius: 8px;
+  background-color: transparent; color: var(--secundario);
+  cursor: pointer; font-size: 12px; font-weight: 600;
+}
+.mi-tema-btn[aria-pressed="true"] { background-color: #2563eb; color: #ffffff; }
+.mi-salir {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 9px 14px; min-height: 44px;
+  border: 1px solid var(--borde); border-radius: 10px;
+  background-color: var(--tarjeta); color: #ef4444;
+  cursor: pointer; font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+
+/* ---------- Contenido ---------- */
+.mi-main {
+  width: 100%; max-width: 1240px; margin: 0 auto;
+  padding: clamp(24px, 5vw, 64px) clamp(14px, 4vw, 36px);
+  /* espacio extra abajo para que el botón flotante del chat no tape nada */
+  padding-bottom: calc(clamp(24px, 5vw, 64px) + 80px + env(safe-area-inset-bottom, 0px));
+}
+.mi-bienvenida { text-align: center; margin-bottom: clamp(24px, 4vw, 44px); }
+.mi-insignia {
+  display: inline-flex; align-items: center; gap: 8px;
+  background-color: var(--insignia-fondo);
+  border: 1px solid var(--insignia-borde);
+  color: var(--insignia-texto);
+  padding: 7px 14px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; margin-bottom: 16px;
+}
+.mi-bienvenida h2 {
+  color: var(--texto);
+  font-size: clamp(24px, 5.5vw, 40px);
+  font-weight: 700; letter-spacing: -0.6px; line-height: 1.15;
+  margin: 0 0 10px;
+}
+.mi-bienvenida p {
+  color: var(--secundario); font-size: 15px; line-height: 1.6;
+  margin: 0 auto; max-width: 620px;
+}
+.mi-bienvenida .mi-sesion {
+  font-size: 12px; margin-top: 12px; overflow-wrap: anywhere;
+}
+
+/* ---------- Cuadrícula: 2 columnas en celular ---------- */
+.mi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.mi-card {
+  --c: #2563eb;
+  min-height: 180px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; padding: 16px 10px;
+  background-color: var(--tarjeta);
+  border: 1px solid var(--borde);
+  border-radius: 16px;
+  cursor: pointer; color: var(--texto); text-align: center;
+  box-shadow: var(--sombra);
+  transition: transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+  min-width: 0;
+}
+.mi-card:active { transform: scale(0.97); }
+.mi-card:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+.mi-icono {
+  height: 52px; width: 52px; border-radius: 14px;
+  display: flex; align-items: center; justify-content: center;
+  background-color: var(--c);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--c) 25%, transparent);
+  flex-shrink: 0;
+}
+.mi-icono svg { width: 24px; height: 24px; }
+.mi-card-nombre {
+  font-size: 13px; font-weight: 700; color: var(--texto);
+  line-height: 1.25; overflow-wrap: anywhere;
+}
+.mi-card-desc {
+  font-size: 11px; color: var(--secundario); line-height: 1.4; max-width: 185px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.mi-card-link {
+  display: flex; align-items: center; gap: 5px;
+  color: var(--c); font-size: 12px; font-weight: 600; margin-top: 2px;
+}
+
+.mi-pie {
+  text-align: center;
+  border-top: 1px solid var(--borde);
+  margin-top: clamp(32px, 5vw, 56px);
+  padding-top: 20px;
+  color: var(--secundario); font-size: 12px;
+}
+
+/* Solo en dispositivos con mouse: efecto hover (en táctil se "pega") */
+@media (hover: hover) {
+  .mi-card:hover {
+    background-color: var(--hover);
+    border-color: var(--c);
+    transform: translateY(-4px);
+  }
+  .mi-tema-btn:not([aria-pressed="true"]):hover { color: var(--texto); }
+  .mi-salir:hover { border-color: #ef4444; }
+}
+
+/* ---------- Celulares chicos: encabezado en dos filas ---------- */
+@media (max-width: 560px) {
+  .mi-header { flex-direction: column; align-items: stretch; }
+  .mi-acciones { width: 100%; }
+  .mi-tema { flex: 1; }
+  .mi-tema-btn { flex: 1; }
+  .mi-salir { flex: 1; }
+  .mi-titulo { font-size: 20px; }
+}
+
+/* ---------- Celulares muy angostos (< 360px) ---------- */
+@media (max-width: 360px) {
+  .mi-grid { gap: 8px; }
+  .mi-card { min-height: 160px; padding: 12px 8px; }
+  .mi-icono { height: 46px; width: 46px; }
+  .mi-card-desc { display: none; }
+  .mi-salir span { display: none; }
+}
+
+/* ---------- Tablet: tarjetas más grandes, aún 2 columnas ---------- */
+@media (min-width: 600px) {
+  .mi-grid { gap: 16px; }
+  .mi-card { min-height: 200px; padding: 22px 14px; gap: 10px; }
+  .mi-icono { height: 64px; width: 64px; border-radius: 16px; }
+  .mi-icono svg { width: 28px; height: 28px; }
+  .mi-card-nombre { font-size: 14px; }
+  .mi-card-desc { font-size: 12px; }
+}
+
+/* ---------- Escritorio: 4 columnas (8 módulos = 2 filas exactas) ---------- */
+@media (min-width: 900px) {
+  .mi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+  .mi-card { min-height: 220px; padding: 24px 16px; gap: 12px; }
+  .mi-icono { height: 72px; width: 72px; border-radius: 18px; }
+  .mi-icono svg { width: 32px; height: 32px; }
+  .mi-card-nombre { font-size: 15px; }
+}
+
+/* Celular en horizontal: menos alto */
+@media (max-height: 480px) and (orientation: landscape) {
+  .mi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .mi-card { min-height: 150px; }
+  .mi-card-desc { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mi-root, .mi-card { transition: none; }
+}
+`
+
 export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }) {
   const [tema, setTema] = useState(leerTemaInicial)
-  const [hoverModulo, setHoverModulo] = useState(null)
 
-  const esOscuro = tema === 'oscuro'
-
-  const colores = esOscuro
-    ? {
-        fondo: '#070b14',
-        tarjeta: '#121a29',
-        borde: '#1f2b40',
-        texto: '#f8fafc',
-        secundario: '#94a3b8',
-        boton: '#162033',
-        hover: '#18243a'
-      }
-    : {
-        fondo: '#f1f5f9',
-        tarjeta: '#ffffff',
-        borde: '#dbe3ee',
-        texto: '#0f172a',
-        secundario: '#64748b',
-        boton: '#e2e8f0',
-        hover: '#eff6ff'
-      }
+  const colores = TEMAS[tema]
 
   const cambiarTema = (nuevoTema) => {
     setTema(nuevoTema)
     guardarTema(nuevoTema)
   }
 
+  const variablesTema = {
+    '--fondo': colores.fondo,
+    '--tarjeta': colores.tarjeta,
+    '--borde': colores.borde,
+    '--texto': colores.texto,
+    '--secundario': colores.secundario,
+    '--boton': colores.boton,
+    '--hover': colores.hover,
+    '--sombra': colores.sombra,
+    '--insignia-fondo': colores.insigniaFondo,
+    '--insignia-borde': colores.insigniaBorde,
+    '--insignia-texto': colores.insigniaTexto
+  }
+
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        width: '100%',
-        backgroundColor: colores.fondo,
-        color: colores.texto,
-        transition: 'background-color 0.25s ease, color 0.25s ease',
-        boxSizing: 'border-box',
-        fontFamily: 'inherit'
-      }}
-    >
+    <div className="mi-root" style={variablesTema}>
+      <style>{ESTILOS}</style>
+
       {/* ENCABEZADO */}
-      <header
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '16px',
-          flexWrap: 'wrap',
-          padding: '20px clamp(20px, 4vw, 48px)',
-          borderBottom: `1px solid ${colores.borde}`
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <div
-            style={{
-              width: '44px',
-              height: '44px',
-              backgroundColor: '#2563eb',
-              borderRadius: '12px',
-              display: 'flex',
-              justifyContent: 'center',
-              alignItems: 'center',
-              boxShadow: '0 6px 16px rgba(37, 99, 235, 0.35)'
-            }}
-          >
+      <header className="mi-header">
+        <div className="mi-marca">
+          <div className="mi-logo">
             <Wrench size={22} color="#ffffff" />
           </div>
 
-          <div>
-            <h1
-              style={{
-                margin: 0,
-                color: colores.texto,
-                fontSize: '22px',
-                fontWeight: '700',
-                letterSpacing: '-0.4px'
-              }}
-            >
-              AutoAdmin
-            </h1>
-            <span style={{ color: colores.secundario, fontSize: '12px' }}>
-              Gestión Integral de Talleres Mecánicos
-            </span>
+          <div style={{ minWidth: 0 }}>
+            <h1 className="mi-titulo">AutoAdmin</h1>
+            <span className="mi-subtitulo">Gestión Integral de Talleres Mecánicos</span>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+        <div className="mi-acciones">
           {/* SELECTOR DE TEMA */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-              backgroundColor: colores.boton,
-              border: `1px solid ${colores.borde}`,
-              padding: '4px',
-              borderRadius: '10px'
-            }}
-          >
+          <div className="mi-tema" role="group" aria-label="Tema de la interfaz">
             <button
               type="button"
+              className="mi-tema-btn"
               onClick={() => cambiarTema('oscuro')}
-              aria-pressed={esOscuro}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '7px 12px',
-                border: 'none',
-                borderRadius: '8px',
-                backgroundColor: esOscuro ? '#2563eb' : 'transparent',
-                color: esOscuro ? '#ffffff' : colores.secundario,
-                cursor: 'pointer',
-                fontSize: '12px',
-                fontWeight: '600'
-              }}
+              aria-pressed={tema === 'oscuro'}
             >
               <Moon size={14} />
               Oscuro
@@ -210,21 +377,9 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }
 
             <button
               type="button"
+              className="mi-tema-btn"
               onClick={() => cambiarTema('claro')}
-              aria-pressed={!esOscuro}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '7px 12px',
-                border: 'none',
-                borderRadius: '8px',
-                backgroundColor: !esOscuro ? '#2563eb' : 'transparent',
-                color: !esOscuro ? '#ffffff' : colores.secundario,
-                cursor: 'pointer',
-                fontSize: '12px',
-                fontWeight: '600'
-              }}
+              aria-pressed={tema === 'claro'}
             >
               <Sun size={14} />
               Claro
@@ -233,185 +388,60 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }
 
           <button
             type="button"
+            className="mi-salir"
             onClick={onCerrarSesion}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '9px 14px',
-              border: `1px solid ${colores.borde}`,
-              borderRadius: '10px',
-              backgroundColor: colores.tarjeta,
-              color: '#ef4444',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: '600'
-            }}
+            aria-label="Cerrar sesión"
           >
             <LogOut size={16} />
-            Cerrar sesión
+            <span>Cerrar sesión</span>
           </button>
         </div>
       </header>
 
       {/* CONTENIDO PRINCIPAL */}
-      <main
-        style={{
-          width: '100%',
-          maxWidth: '1240px',
-          margin: '0 auto',
-          padding: 'clamp(36px, 5vw, 64px) clamp(20px, 4vw, 36px)',
-          boxSizing: 'border-box'
-        }}
-      >
+      <main className="mi-main">
         {/* BIENVENIDA */}
-        <div style={{ textAlign: 'center', marginBottom: '44px' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              backgroundColor: esOscuro ? '#111c30' : '#dbeafe',
-              border: `1px solid ${esOscuro ? '#1e3254' : '#bfdbfe'}`,
-              color: esOscuro ? '#60a5fa' : '#1d4ed8',
-              padding: '7px 14px',
-              borderRadius: '999px',
-              fontSize: '12px',
-              fontWeight: '600',
-              marginBottom: '20px'
-            }}
-          >
+        <div className="mi-bienvenida">
+          <div className="mi-insignia">
             <SlidersHorizontal size={14} />
             Centro de Gestión AutoAdmin
           </div>
 
-          <h2
-            style={{
-              color: colores.texto,
-              fontSize: 'clamp(28px, 4vw, 40px)',
-              fontWeight: '700',
-              letterSpacing: '-0.6px',
-              margin: '0 0 12px'
-            }}
-          >
-            Bienvenido a AutoAdmin
-          </h2>
+          <h2>Bienvenido a AutoAdmin</h2>
 
-          <p
-            style={{
-              color: colores.secundario,
-              fontSize: '15px',
-              margin: '0 auto',
-              lineHeight: '1.6',
-              maxWidth: '620px'
-            }}
-          >
+          <p>
             Selecciona el módulo al que deseas ingresar para administrar las
             actividades del taller.
           </p>
 
-          <p
-            style={{
-              color: colores.secundario,
-              fontSize: '12px',
-              marginTop: '14px'
-            }}
-          >
+          <p className="mi-sesion">
             Sesión: {user?.email || 'admin@autoadmin.cl'} ·{' '}
             {user?.rol || 'Administrador'}
           </p>
         </div>
 
         {/* CUADRÍCULA DE MÓDULOS */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 215px), 1fr))',
-            gap: '20px'
-          }}
-        >
+        <div className="mi-grid">
           {MODULOS.map((modulo) => {
             const Icono = modulo.icono
-            const hovered = hoverModulo === modulo.nombre
 
             return (
               <button
                 key={modulo.nombre}
                 type="button"
+                className="mi-card"
+                style={{ '--c': modulo.color }}
                 onClick={() => onSeleccionarModulo?.(modulo.nombre)}
-                onMouseEnter={() => setHoverModulo(modulo.nombre)}
-                onMouseLeave={() => setHoverModulo(null)}
-                onFocus={() => setHoverModulo(modulo.nombre)}
-                onBlur={() => setHoverModulo(null)}
-                style={{
-                  minHeight: '220px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '12px',
-                  padding: '24px 16px',
-                  backgroundColor: hovered ? colores.hover : colores.tarjeta,
-                  border: `1px solid ${hovered ? modulo.color : colores.borde}`,
-                  borderRadius: '16px',
-                  cursor: 'pointer',
-                  color: colores.texto,
-                  transition:
-                    'transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease',
-                  transform: hovered ? 'translateY(-4px)' : 'translateY(0)',
-                  boxShadow: esOscuro
-                    ? '0 10px 24px rgba(0, 0, 0, 0.25)'
-                    : '0 6px 18px rgba(15, 23, 42, 0.05)',
-                  textAlign: 'center'
-                }}
               >
-                <div
-                  style={{
-                    height: '72px',
-                    width: '72px',
-                    borderRadius: '18px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: modulo.color,
-                    boxShadow: `0 8px 20px ${modulo.color}40`
-                  }}
-                >
-                  <Icono size={32} color="#ffffff" strokeWidth={1.8} />
+                <div className="mi-icono">
+                  <Icono color="#ffffff" strokeWidth={1.8} />
                 </div>
 
-                <span
-                  style={{
-                    fontSize: '15px',
-                    fontWeight: '700',
-                    color: colores.texto
-                  }}
-                >
-                  {modulo.nombre}
-                </span>
+                <span className="mi-card-nombre">{modulo.nombre}</span>
 
-                <span
-                  style={{
-                    fontSize: '12px',
-                    color: colores.secundario,
-                    lineHeight: '1.45',
-                    maxWidth: '185px'
-                  }}
-                >
-                  {modulo.descripcion}
-                </span>
+                <span className="mi-card-desc">{modulo.descripcion}</span>
 
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    color: modulo.color,
-                    fontSize: '12px',
-                    fontWeight: '600',
-                    marginTop: '4px'
-                  }}
-                >
+                <div className="mi-card-link">
                   Ingresar
                   <ArrowRight size={14} />
                 </div>
@@ -421,16 +451,7 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }
         </div>
 
         {/* PIE DEL MENÚ */}
-        <div
-          style={{
-            textAlign: 'center',
-            borderTop: `1px solid ${colores.borde}`,
-            marginTop: '56px',
-            paddingTop: '24px',
-            color: colores.secundario,
-            fontSize: '12px'
-          }}
-        >
+        <div className="mi-pie">
           AutoAdmin · Sistema de Gestión de Taller Mecánico
         </div>
       </main>

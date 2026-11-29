@@ -12,8 +12,12 @@ import {
   Sparkles,
   ShieldCheck,
   Clock3,
-  Wrench
+  Wrench,
+  History,
+  Trash2
 } from 'lucide-react'
+
+const STORAGE_KEY = 'autoadmin_historial_patentes'
 
 // ==========================================
 // FUNCIONES DE FORMATO
@@ -187,7 +191,10 @@ function Ficha({ campos }) {
 // COMPONENTE PRINCIPAL
 // ==========================================
 
-export default function ConsultaPatente() {
+export default function ConsultaPatente({
+  seccionActiva = 'consultar',
+  onCambiarSeccion
+}) {
   const [patente, setPatente] = useState('')
   const [datos, setDatos] = useState(null)
 
@@ -199,9 +206,30 @@ export default function ConsultaPatente() {
   const [errorIA, setErrorIA] = useState('')
   const [informacionIA, setInformacionIA] = useState(null)
 
+  const [historialConsultas, setHistorialConsultas] = useState(() => {
+    try {
+      const guardado = localStorage.getItem(STORAGE_KEY)
+      return guardado ? JSON.parse(guardado) : []
+    } catch {
+      return []
+    }
+  })
+  const [busquedaHistorial, setBusquedaHistorial] = useState('')
+
   const controladorConsultaRef = useRef(null)
   const controladorIARef = useRef(null)
   const ultimaConsultaRef = useRef(0)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify(historialConsultas)
+      )
+    } catch {
+      // Ignorar si localStorage no está disponible
+    }
+  }, [historialConsultas])
 
   useEffect(() => {
     return () => {
@@ -210,16 +238,55 @@ export default function ConsultaPatente() {
     }
   }, [])
 
+  const registrarEnHistorial = (patenteConsultada, vehiculoEncontrado, detalleError = '') => {
+    const patenteLimpia = String(patenteConsultada || '').trim().toUpperCase()
+    const resumen = vehiculoEncontrado
+      ? `${vehiculoEncontrado.marca || ''} ${vehiculoEncontrado.modelo || ''} ${vehiculoEncontrado.anio ? `(${vehiculoEncontrado.anio})` : ''}`.trim()
+      : detalleError || 'No encontrado'
+
+    const cliente =
+      vehiculoEncontrado?.nombre_cliente ||
+      vehiculoEncontrado?.cliente ||
+      '-'
+
+    const nuevoRegistro = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      patente: vehiculoEncontrado?.patente || patenteLimpia,
+      resumen: resumen || 'Sin datos registrados',
+      cliente,
+      fecha: new Date().toLocaleString('es-CL')
+    }
+
+    setHistorialConsultas((prev) =>
+      [nuevoRegistro, ...prev.filter((item) => item.patente !== nuevoRegistro.patente)].slice(0, 100)
+    )
+  }
+
+  const limpiarHistorialConsultas = () => {
+    setHistorialConsultas([])
+    try {
+      localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      // Ignorar errores de almacenamiento
+    }
+  }
+
   // ==========================================
   // BUSCAR VEHÍCULO
   // ==========================================
 
-  const buscarPatente = async (evento) => {
-    evento.preventDefault()
+  const buscarPatente = async (evento, patenteForzada = null) => {
+    if (evento) evento.preventDefault()
 
-    const patenteBuscada = patente.trim().toUpperCase()
+    const patenteBuscada = (patenteForzada ?? patente).trim().toUpperCase()
 
     if (!patenteBuscada) return
+
+    setPatente(patenteBuscada)
+
+    if (onCambiarSeccion && seccionActiva !== 'consultar') {
+      onCambiarSeccion('consultar')
+    }
 
     controladorConsultaRef.current?.abort()
     controladorIARef.current?.abort()
@@ -259,6 +326,7 @@ export default function ConsultaPatente() {
             ? resultado.historial
             : []
         })
+        registrarEnHistorial(patenteBuscada, resultado.vehiculo)
       }
     } catch (err) {
       if (err.name !== 'AbortError') {
@@ -271,6 +339,7 @@ export default function ConsultaPatente() {
           err.message ||
           'Error al comunicarse con el servidor.'
         )
+        registrarEnHistorial(patenteBuscada, null, 'No encontrado')
       }
     } finally {
       if (!controlador.signal.aborted) {
@@ -357,417 +426,597 @@ export default function ConsultaPatente() {
     }
   }
 
-  const historial = datos?.historial || []
+  const historialOrdenes = datos?.historial || []
   const vehiculo = datos?.vehiculo
+  const recomendacion = separarRecomendacion(recomendacionIA)
 
-  const recomendacion = separarRecomendacion(
-    recomendacionIA
-  )
+  const estilosComunes = (
+    <style>{`
+      .aa-consulta-patente {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        font-family: Inter, "Segoe UI", Arial, sans-serif;
+        font-size: 14px;
+        color: var(--text-main, #0f172a);
+        padding-bottom: 96px;
+      }
 
-  return (
-    <div className="aa-consulta-patente">
-      <style>{`
-        .aa-consulta-patente {
-          width: 100%;
-          max-width: 100%;
-          min-width: 0;
-          font-family: inherit;
-          font-size: 14px;
-          color: var(--text-main, #0f172a);
-          padding-bottom: 96px;
+      .aa-consulta-patente *,
+      .aa-consulta-patente *::before,
+      .aa-consulta-patente *::after {
+        box-sizing: border-box;
+      }
+
+      .aa-consulta-titulo {
+        font-size: clamp(20px, 2.4vw, 24px);
+        font-weight: 700;
+        color: var(--text-main, #0f172a);
+        margin: 0 0 7px;
+        line-height: 1.25;
+      }
+
+      .aa-consulta-subtitulo {
+        color: var(--text-muted, #64748b);
+        font-size: 13px;
+        margin: 0 0 22px;
+        line-height: 1.5;
+      }
+
+      .aa-consulta-tarjeta,
+      .aa-consulta-ia {
+        width: 100%;
+        min-width: 0;
+        background: var(--bg-card, #ffffff);
+        border: 1px solid var(--border-color, #e2e8f0);
+        border-radius: 12px;
+        padding: 22px;
+        margin-bottom: 20px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+      }
+
+      .aa-consulta-tarjeta h3,
+      .aa-consulta-ia h3 {
+        font-size: 17px;
+        color: var(--text-main, #0f172a);
+        margin: 0;
+        line-height: 1.3;
+      }
+
+      .aa-consulta-formulario {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        align-items: stretch;
+        margin-top: 18px;
+      }
+
+      .aa-consulta-input {
+        flex: 1 1 220px;
+        min-width: 0;
+        width: 100%;
+        padding: 12px 15px;
+        border: 1px solid var(--border-color, #cbd5e1);
+        border-radius: 8px;
+        font: inherit;
+        font-size: 15px;
+        color: var(--text-main, #0f172a);
+        background: transparent;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        font-weight: 600;
+      }
+
+      .aa-consulta-input:focus {
+        outline: 2px solid #93c5fd;
+        border-color: #2563eb;
+      }
+
+      .aa-consulta-input-historial {
+        text-transform: none;
+        letter-spacing: normal;
+        font-weight: 400;
+        font-size: 14px;
+        padding: 9px 13px;
+      }
+
+      .aa-consulta-boton {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        padding: 12px 20px;
+        background: #2563eb;
+        color: #ffffff;
+        border: 1px solid #2563eb;
+        border-radius: 8px;
+        cursor: pointer;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .aa-consulta-boton:disabled {
+        opacity: .6;
+        cursor: not-allowed;
+      }
+
+      .aa-consulta-boton-ia {
+        background: #7c3aed;
+        border-color: #7c3aed;
+      }
+
+      .aa-consulta-boton-secundario {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 7px 12px;
+        background: #eff6ff;
+        color: #1d4ed8;
+        border: 1px solid #bfdbfe;
+        border-radius: 7px;
+        cursor: pointer;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .aa-consulta-boton-peligro {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 9px 14px;
+        background: transparent;
+        color: #dc2626;
+        border: 1px solid #fecaca;
+        border-radius: 8px;
+        cursor: pointer;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .aa-consulta-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+        margin-bottom: 20px;
+      }
+
+      .aa-consulta-grid .aa-consulta-tarjeta {
+        margin-bottom: 0;
+      }
+
+      .aa-consulta-ficha {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px 20px;
+        margin-top: 16px;
+      }
+
+      .aa-consulta-ficha-item {
+        min-width: 0;
+      }
+
+      .aa-consulta-etiqueta {
+        display: block;
+        color: var(--text-muted, #64748b);
+        font-size: 12px;
+        margin-bottom: 4px;
+      }
+
+      .aa-consulta-valor {
+        display: block;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text-main, #0f172a);
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .aa-consulta-seccion-titulo {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 16px;
+      }
+
+      .aa-consulta-historial-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+
+      .aa-consulta-historial-controles {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        flex: 1 1 300px;
+        justify-content: flex-end;
+      }
+
+      .aa-consulta-badge {
+        background: #eff6ff;
+        color: #1d4ed8;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .aa-consulta-tabla-wrap {
+        width: 100%;
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      .aa-consulta-tabla {
+        width: 100%;
+        min-width: 580px;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 13px;
+      }
+
+      .aa-consulta-tabla th {
+        padding: 12px 10px;
+        color: var(--text-muted, #64748b);
+        border-bottom: 2px solid var(--border-color, #e2e8f0);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .aa-consulta-tabla td {
+        padding: 13px 10px;
+        border-bottom: 1px solid var(--border-color, #e2e8f0);
+        vertical-align: middle;
+      }
+
+      /* ASISTENTE IA */
+
+      .aa-consulta-ia {
+        position: relative;
+        overflow: hidden;
+      }
+
+      .aa-consulta-ia::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 4px;
+        background: linear-gradient(90deg, #2563eb, #8b5cf6, #ec4899);
+      }
+
+      .aa-consulta-ia-estado {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        padding: 13px 15px;
+        border: 1px solid #ddd6fe;
+        background: #f5f3ff;
+        border-radius: 9px;
+        color: #6d28d9;
+        font-size: 13px;
+        line-height: 1.55;
+        margin-bottom: 16px;
+      }
+
+      .aa-consulta-ia-cabecera {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-bottom: 16px;
+      }
+
+      .aa-consulta-ia-cabecera > div {
+        min-width: 0;
+      }
+
+      .aa-consulta-ia-cabecera strong {
+        display: block;
+        font-size: 15px;
+        overflow-wrap: anywhere;
+      }
+
+      .aa-consulta-ia-cabecera span {
+        display: block;
+        margin-top: 4px;
+        color: var(--text-muted, #64748b);
+        font-size: 12px;
+      }
+
+      .aa-consulta-ia-resultado {
+        display: grid;
+        gap: 14px;
+      }
+
+      .aa-consulta-ia-tarjeta {
+        padding: 18px;
+        border-radius: 12px;
+        border: 1px solid var(--border-color, #e2e8f0);
+        min-width: 0;
+      }
+
+      .aa-consulta-ia-falla {
+        background: #fffbeb;
+        border-color: #fde68a;
+      }
+
+      .aa-consulta-ia-revision {
+        background: #f0fdf4;
+        border-color: #bbf7d0;
+      }
+
+      .aa-consulta-ia-tarjeta-titulo {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 10px;
+        font-size: 15px;
+        font-weight: 700;
+      }
+
+      .aa-consulta-ia-falla .aa-consulta-ia-tarjeta-titulo {
+        color: #92400e;
+      }
+
+      .aa-consulta-ia-revision .aa-consulta-ia-tarjeta-titulo {
+        color: #166534;
+      }
+
+      .aa-consulta-ia-tarjeta p {
+        margin: 0;
+        font-size: 14px;
+        color: #334155;
+        line-height: 1.65;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
+      .aa-consulta-ia-cargando {
+        padding: 18px;
+        background: transparent;
+        border: 1px dashed var(--border-color, #cbd5e1);
+        border-radius: 10px;
+        color: var(--text-muted, #64748b);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      .aa-consulta-ia-error {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        padding: 13px 14px;
+        margin: 14px 0 0;
+        border-radius: 8px;
+        background: #fee2e2;
+        color: #991b1b;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+
+      .aa-consulta-ia-pie {
+        display: flex;
+        gap: 12px 18px;
+        flex-wrap: wrap;
+        margin-top: 16px;
+        font-size: 12px;
+        color: var(--text-muted, #64748b);
+      }
+
+      .aa-consulta-ia-pie span {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .aa-consulta-ia-aviso {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        color: var(--text-muted, #64748b);
+        font-size: 12px;
+        line-height: 1.55;
+        margin-top: 18px;
+      }
+
+      @media (max-width: 900px) {
+        .aa-consulta-grid {
+          grid-template-columns: 1fr;
         }
+      }
 
-        .aa-consulta-patente *,
-        .aa-consulta-patente *::before,
-        .aa-consulta-patente *::after {
-          box-sizing: border-box;
-        }
-
-        .aa-consulta-titulo {
-          font-size: clamp(20px, 2.4vw, 24px);
-          font-weight: 700;
-          color: var(--text-main, #0f172a);
-          margin: 0 0 7px;
-          line-height: 1.25;
-        }
-
-        .aa-consulta-subtitulo {
-          color: var(--text-muted, #64748b);
-          font-size: 13px;
-          margin: 0 0 22px;
-          line-height: 1.5;
-        }
-
+      @media (max-width: 600px) {
         .aa-consulta-tarjeta,
         .aa-consulta-ia {
-          width: 100%;
-          min-width: 0;
-          background: var(--bg-card, #ffffff);
-          border: 1px solid var(--border-color, #e2e8f0);
-          border-radius: 12px;
-          padding: 22px;
-          margin-bottom: 20px;
-          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
-        }
-
-        .aa-consulta-tarjeta h3,
-        .aa-consulta-ia h3 {
-          font-size: 17px;
-          color: var(--text-main, #0f172a);
-          margin: 0;
-          line-height: 1.3;
-        }
-
-        .aa-consulta-formulario {
-          display: flex;
-          gap: 12px;
-          flex-wrap: wrap;
-          align-items: stretch;
-          margin-top: 18px;
-        }
-
-        .aa-consulta-input {
-          flex: 1 1 220px;
-          min-width: 0;
-          width: 100%;
-          padding: 12px 15px;
-          border: 1px solid var(--border-color, #cbd5e1);
-          border-radius: 8px;
-          font: inherit;
-          font-size: 15px;
-          color: var(--text-main, #0f172a);
-          background: transparent;
-          text-transform: uppercase;
-          letter-spacing: 1px;
-          font-weight: 600;
-        }
-
-        .aa-consulta-input:focus {
-          outline: 2px solid #93c5fd;
-          border-color: #2563eb;
-        }
-
-        .aa-consulta-boton {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 9px;
-          padding: 12px 20px;
-          background: #2563eb;
-          color: #ffffff;
-          border: 1px solid #2563eb;
-          border-radius: 8px;
-          cursor: pointer;
-          font: inherit;
-          font-size: 14px;
-          font-weight: 600;
-          white-space: nowrap;
-        }
-
-        .aa-consulta-boton:disabled {
-          opacity: .6;
-          cursor: not-allowed;
-        }
-
-        .aa-consulta-boton-ia {
-          background: #7c3aed;
-          border-color: #7c3aed;
+          padding: 16px;
+          border-radius: 10px;
+          margin-bottom: 16px;
         }
 
         .aa-consulta-grid {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 20px;
-          margin-bottom: 20px;
+          gap: 16px;
+          margin-bottom: 16px;
         }
 
-        .aa-consulta-grid .aa-consulta-tarjeta {
-          margin-bottom: 0;
+        .aa-consulta-formulario {
+          flex-direction: column;
+          gap: 10px;
+          margin-top: 14px;
+        }
+
+        .aa-consulta-input,
+        .aa-consulta-boton,
+        .aa-consulta-boton-peligro {
+          width: 100%;
         }
 
         .aa-consulta-ficha {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 16px 20px;
-          margin-top: 16px;
-        }
-
-        .aa-consulta-ficha-item {
-          min-width: 0;
-        }
-
-        .aa-consulta-etiqueta {
-          display: block;
-          color: var(--text-muted, #64748b);
-          font-size: 12px;
-          margin-bottom: 4px;
-        }
-
-        .aa-consulta-valor {
-          display: block;
-          font-size: 14px;
-          font-weight: 600;
-          color: var(--text-main, #0f172a);
-          overflow-wrap: anywhere;
-          word-break: break-word;
-        }
-
-        .aa-consulta-seccion-titulo {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          margin-bottom: 16px;
-        }
-
-        .aa-consulta-tabla-wrap {
-          width: 100%;
-          max-width: 100%;
-          overflow-x: auto;
-          -webkit-overflow-scrolling: touch;
-        }
-
-        .aa-consulta-tabla {
-          width: 100%;
-          min-width: 580px;
-          border-collapse: collapse;
-          text-align: left;
-          font-size: 13px;
-        }
-
-        .aa-consulta-tabla th {
-          padding: 12px 10px;
-          color: var(--text-muted, #64748b);
-          border-bottom: 2px solid var(--border-color, #e2e8f0);
-          font-weight: 600;
-          white-space: nowrap;
-        }
-
-        .aa-consulta-tabla td {
-          padding: 13px 10px;
-          border-bottom: 1px solid var(--border-color, #e2e8f0);
-          vertical-align: middle;
-        }
-
-        /* ASISTENTE IA */
-
-        .aa-consulta-ia {
-          position: relative;
-          overflow: hidden;
-        }
-
-        .aa-consulta-ia::before {
-          content: "";
-          position: absolute;
-          top: 0;
-          left: 0;
-          right: 0;
-          height: 4px;
-          background: linear-gradient(
-            90deg,
-            #2563eb,
-            #8b5cf6,
-            #ec4899
-          );
-        }
-
-        .aa-consulta-ia-estado {
-          display: flex;
-          align-items: flex-start;
-          gap: 9px;
-          padding: 13px 15px;
-          border: 1px solid #ddd6fe;
-          background: #f5f3ff;
-          border-radius: 9px;
-          color: #6d28d9;
-          font-size: 13px;
-          line-height: 1.55;
-          margin-bottom: 16px;
+          grid-template-columns: 1fr;
+          gap: 12px;
         }
 
         .aa-consulta-ia-cabecera {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 14px;
-          margin-bottom: 16px;
+          flex-direction: column;
+          align-items: stretch;
         }
 
-        .aa-consulta-ia-cabecera > div {
-          min-width: 0;
-        }
-
-        .aa-consulta-ia-cabecera strong {
-          display: block;
-          font-size: 15px;
-          overflow-wrap: anywhere;
-        }
-
-        .aa-consulta-ia-cabecera span {
-          display: block;
-          margin-top: 4px;
-          color: var(--text-muted, #64748b);
-          font-size: 12px;
-        }
-
-        .aa-consulta-ia-resultado {
-          display: grid;
-          gap: 14px;
+        .aa-consulta-boton-ia {
+          width: 100%;
         }
 
         .aa-consulta-ia-tarjeta {
-          padding: 18px;
-          border-radius: 12px;
-          border: 1px solid var(--border-color, #e2e8f0);
-          min-width: 0;
+          padding: 14px;
         }
 
-        .aa-consulta-ia-falla {
-          background: #fffbeb;
-          border-color: #fde68a;
+        .aa-consulta-historial-controles {
+          width: 100%;
+          justify-content: stretch;
         }
+      }
+    `}</style>
+  )
 
-        .aa-consulta-ia-revision {
-          background: #f0fdf4;
-          border-color: #bbf7d0;
-        }
+  // ==========================================
+  // VISTA: HISTORIAL DE CONSULTAS
+  // ==========================================
 
-        .aa-consulta-ia-tarjeta-titulo {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          margin-bottom: 10px;
-          font-size: 15px;
-          font-weight: 700;
-        }
+  if (seccionActiva === 'historial' || seccionActiva === 'realizadas') {
+    const q = busquedaHistorial.trim().toLowerCase()
+    const filtradas = historialConsultas.filter((item) => {
+      if (!q) return true
+      return (
+        String(item.patente || '').toLowerCase().includes(q) ||
+        String(item.resumen || '').toLowerCase().includes(q) ||
+        String(item.cliente || '').toLowerCase().includes(q) ||
+        String(item.fecha || '').toLowerCase().includes(q)
+      )
+    })
 
-        .aa-consulta-ia-falla .aa-consulta-ia-tarjeta-titulo {
-          color: #92400e;
-        }
+    return (
+      <div className="aa-consulta-patente">
+        {estilosComunes}
 
-        .aa-consulta-ia-revision .aa-consulta-ia-tarjeta-titulo {
-          color: #166534;
-        }
+        <h2 className="aa-consulta-titulo">
+          Historial de consultas
+        </h2>
 
-        .aa-consulta-ia-tarjeta p {
-          margin: 0;
-          font-size: 14px;
-          color: #334155;
-          line-height: 1.65;
-          white-space: pre-wrap;
-          overflow-wrap: anywhere;
-        }
+        <p className="aa-consulta-subtitulo">
+          Buscador integrado de patentes consultadas en este equipo.
+        </p>
 
-        .aa-consulta-ia-cargando {
-          padding: 18px;
-          background: transparent;
-          border: 1px dashed var(--border-color, #cbd5e1);
-          border-radius: 10px;
-          color: var(--text-muted, #64748b);
-          font-size: 13px;
-          line-height: 1.6;
-        }
+        <div className="aa-consulta-tarjeta">
+          <div className="aa-consulta-historial-top">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <History size={20} color="#2563eb" />
+              <h3>Patentes consultadas</h3>
+              <span className="aa-consulta-badge">
+                {filtradas.length} {filtradas.length === 1 ? 'consulta' : 'consultas'}
+              </span>
+            </div>
 
-        .aa-consulta-ia-error {
-          display: flex;
-          align-items: flex-start;
-          gap: 9px;
-          padding: 13px 14px;
-          margin: 14px 0 0;
-          border-radius: 8px;
-          background: #fee2e2;
-          color: #991b1b;
-          font-size: 13px;
-          overflow-wrap: anywhere;
-        }
+            <div className="aa-consulta-historial-controles">
+              <input
+                type="text"
+                className="aa-consulta-input aa-consulta-input-historial"
+                placeholder="Buscar por patente, vehículo o cliente..."
+                value={busquedaHistorial}
+                onChange={(e) => setBusquedaHistorial(e.target.value)}
+              />
 
-        .aa-consulta-ia-pie {
-          display: flex;
-          gap: 12px 18px;
-          flex-wrap: wrap;
-          margin-top: 16px;
-          font-size: 12px;
-          color: var(--text-muted, #64748b);
-        }
+              {historialConsultas.length > 0 && (
+                <button
+                  type="button"
+                  className="aa-consulta-boton-peligro"
+                  onClick={limpiarHistorialConsultas}
+                >
+                  <Trash2 size={15} />
+                  Limpiar historial
+                </button>
+              )}
+            </div>
+          </div>
 
-        .aa-consulta-ia-pie span {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-        }
+          {filtradas.length > 0 ? (
+            <div className="aa-consulta-tabla-wrap">
+              <table className="aa-consulta-tabla">
+                <thead>
+                  <tr>
+                    <th>Patente</th>
+                    <th>Vehículo</th>
+                    <th>Cliente</th>
+                    <th>Fecha / Hora</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtradas.map((item) => (
+                    <tr key={item.id}>
+                      <td style={{ fontWeight: 700, color: '#2563eb', whiteSpace: 'nowrap' }}>
+                        {item.patente}
+                      </td>
+                      <td>{item.resumen}</td>
+                      <td style={{ color: 'var(--text-muted, #64748b)' }}>{item.cliente}</td>
+                      <td style={{ color: 'var(--text-muted, #64748b)', whiteSpace: 'nowrap' }}>
+                        {item.fecha}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="aa-consulta-boton-secundario"
+                          onClick={() => buscarPatente(null, item.patente)}
+                        >
+                          <Search size={13} />
+                          Consultar
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div
+              style={{
+                border: '1px dashed var(--border-color, #cbd5e1)',
+                borderRadius: 9,
+                padding: 24,
+                textAlign: 'center',
+                color: 'var(--text-muted, #64748b)'
+              }}
+            >
+              No hay consultas registradas en el historial.
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
 
-        .aa-consulta-ia-aviso {
-          display: flex;
-          align-items: flex-start;
-          gap: 8px;
-          color: var(--text-muted, #64748b);
-          font-size: 12px;
-          line-height: 1.55;
-          margin-top: 18px;
-        }
+  // ==========================================
+  // VISTA: CONSULTAR PATENTE
+  // ==========================================
 
-        @media (max-width: 900px) {
-          .aa-consulta-grid {
-            grid-template-columns: 1fr;
-          }
-        }
-
-        @media (max-width: 600px) {
-          .aa-consulta-tarjeta,
-          .aa-consulta-ia {
-            padding: 16px;
-            border-radius: 10px;
-            margin-bottom: 16px;
-          }
-
-          .aa-consulta-grid {
-            gap: 16px;
-            margin-bottom: 16px;
-          }
-
-          .aa-consulta-formulario {
-            flex-direction: column;
-            gap: 10px;
-            margin-top: 14px;
-          }
-
-          .aa-consulta-patente {
-            padding-top: 56px; /* espacio para el botón flotante del menú */
-          }
-
-          /* En columna, flex-basis pasaba a ser la ALTURA (220px) */
-          .aa-consulta-input {
-            flex: 0 0 auto;
-            width: 100%;
-            height: 46px;
-          }
-
-          .aa-consulta-boton {
-            width: 100%;
-          }
-
-          .aa-consulta-ficha {
-            grid-template-columns: 1fr;
-            gap: 12px;
-          }
-
-          .aa-consulta-ia-cabecera {
-            flex-direction: column;
-            align-items: stretch;
-          }
-
-          .aa-consulta-boton-ia {
-            width: 100%;
-          }
-
-          .aa-consulta-ia-tarjeta {
-            padding: 14px;
-          }
-        }
-      `}</style>
+  return (
+    <div className="aa-consulta-patente">
+      {estilosComunes}
 
       {/* ENCABEZADO */}
-
       <h2 className="aa-consulta-titulo">
         Consulta por patente
       </h2>
@@ -779,7 +1028,6 @@ export default function ConsultaPatente() {
       </p>
 
       {/* BUSCADOR */}
-
       <div className="aa-consulta-tarjeta">
         <div className="aa-consulta-seccion-titulo">
           <Search size={21} color="#2563eb" />
@@ -788,7 +1036,7 @@ export default function ConsultaPatente() {
 
         <form
           className="aa-consulta-formulario"
-          onSubmit={buscarPatente}
+          onSubmit={(e) => buscarPatente(e)}
         >
           <input
             className="aa-consulta-input"
@@ -830,11 +1078,9 @@ export default function ConsultaPatente() {
       </div>
 
       {/* DATOS Y RESULTADOS */}
-
       {vehiculo && (
         <>
           {/* VEHÍCULO Y PROPIETARIO */}
-
           <div className="aa-consulta-grid">
             <div className="aa-consulta-tarjeta">
               <div className="aa-consulta-seccion-titulo">
@@ -866,7 +1112,6 @@ export default function ConsultaPatente() {
           </div>
 
           {/* ASISTENTE IA */}
-
           <div className="aa-consulta-ia">
             <div className="aa-consulta-seccion-titulo">
               <Bot size={23} color="#7c3aed" />
@@ -896,9 +1141,9 @@ export default function ConsultaPatente() {
                 </strong>
 
                 <span>
-                  {historial.length}
+                  {historialOrdenes.length}
                   {' '}
-                  {historial.length === 1
+                  {historialOrdenes.length === 1
                     ? 'orden registrada'
                     : 'órdenes registradas'}
                 </span>
@@ -923,7 +1168,6 @@ export default function ConsultaPatente() {
             </div>
 
             {/* ERROR DE GEMINI */}
-
             {errorIA && (
               <div
                 role="alert"
@@ -938,7 +1182,6 @@ export default function ConsultaPatente() {
             )}
 
             {/* ESTADO DE CARGA */}
-
             {cargandoIA && (
               <div
                 role="status"
@@ -960,7 +1203,6 @@ export default function ConsultaPatente() {
             )}
 
             {/* RECOMENDACIÓN FINAL */}
-
             {!cargandoIA && recomendacionIA && (
               <>
                 <div className="aa-consulta-ia-resultado">
@@ -996,7 +1238,7 @@ export default function ConsultaPatente() {
                 <div className="aa-consulta-ia-pie">
                   <span>
                     <ClipboardList size={15} />
-                    {informacionIA?.ordenes ?? historial.length}
+                    {informacionIA?.ordenes ?? historialOrdenes.length}
                     {' '}
                     órdenes analizadas
                   </span>
@@ -1019,7 +1261,6 @@ export default function ConsultaPatente() {
             )}
 
             {/* ESTADO INICIAL */}
-
             {!cargandoIA &&
               !recomendacionIA &&
               !errorIA && (
@@ -1052,7 +1293,6 @@ export default function ConsultaPatente() {
           </div>
 
           {/* HISTORIAL DE ÓRDENES */}
-
           <div className="aa-consulta-tarjeta">
             <div className="aa-consulta-seccion-titulo">
               <ClipboardList
@@ -1061,11 +1301,11 @@ export default function ConsultaPatente() {
               />
 
               <h3>
-                Historial de órdenes ({historial.length})
+                Historial de órdenes ({historialOrdenes.length})
               </h3>
             </div>
 
-            {historial.length === 0 ? (
+            {historialOrdenes.length === 0 ? (
               <div style={{
                 border: '1px dashed var(--border-color, #cbd5e1)',
                 borderRadius: 9,
@@ -1090,7 +1330,7 @@ export default function ConsultaPatente() {
                   </thead>
 
                   <tbody>
-                    {historial.map((orden) => {
+                    {historialOrdenes.map((orden) => {
                       const colores = coloresEstado(
                         orden.estado
                       )

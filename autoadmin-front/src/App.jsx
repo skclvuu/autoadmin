@@ -232,22 +232,22 @@ function App() {
       <ChatbotAdministrativo user={user} />
 
       {/* Notificación Flotante (Toast) de Stock Crítico */}
-      {mostrarAlertaStock && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            width: 'calc(100% - 32px)',
-            maxWidth: '370px',
-            backgroundColor: 'var(--bg-card)',
-            border: '1px solid #fecaca',
-            borderLeft: '4px solid #dc2626',
-            borderRadius: '12px',
-            padding: '16px',
-            boxShadow: '0 12px 28px rgba(15, 23, 42, 0.18)',
-            zIndex: 1100
-          }}
+{mostrarAlertaStock && (
+  <div
+    style={{
+      position: 'fixed',
+      top: '24px',
+      right: '24px',
+      width: 'calc(100% - 32px)',
+      maxWidth: '370px',
+      backgroundColor: 'var(--bg-card)',
+      border: '1px solid #fecaca',
+      borderLeft: '4px solid #dc2626',
+      borderRadius: '12px',
+      padding: '16px',
+      boxShadow: '0 12px 28px rgba(15, 23, 42, 0.18)',
+      zIndex: 1100
+    }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', marginBottom: '10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
