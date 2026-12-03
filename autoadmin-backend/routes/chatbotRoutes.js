@@ -13,20 +13,23 @@ const MAX_HISTORIAL = 8;
 const MAX_USUARIOS_EN_MEMORIA = 500;
 const TIMEOUT_IA_MS = 10000;
 
-// Memoria simple por usuario (con límite para que no crezca sin control)
+// Memoria simple por taller + usuario (con límite para que no crezca sin control)
 const memoriaPorUsuario = new Map();
 
-// El token (verificado en server.js) trae { id_usuario, id_rol, rol }
+function obtenerIdTaller(req) {
+  return req.idTaller || req.usuario?.id_taller || req.user?.id_taller || null;
+}
+
 function obtenerClaveUsuario(req) {
-  return String(req.usuario?.id_usuario || req.user?.id_usuario || 'anonimo');
+  const idTaller = obtenerIdTaller(req) || 'sin-taller';
+  const idUsuario = req.usuario?.id_usuario || req.user?.id_usuario || 'anonimo';
+  return `${idTaller}:${idUsuario}`;
 }
 
 function rolDe(req) {
   return req.usuario?.rol || req.user?.rol || '';
 }
 
-// Qué roles pueden hacer cada tipo de consulta al chatbot.
-// Los nombres deben coincidir EXACTO con la tabla "rol". Edítalo según las reglas de tu taller.
 const ROLES_POR_INTENCION = {
   inventario: ['Administrador', 'Recepción', 'Mecánico'],
   atencion: ['Administrador', 'Recepción', 'Mecánico'],
@@ -37,7 +40,7 @@ const ROLES_POR_INTENCION = {
 
 function guardarMemoria(clave, pregunta, tipo) {
   const historial = memoriaPorUsuario.get(clave) || [];
-  memoriaPorUsuario.delete(clave); // reinsertar = queda como el más reciente
+  memoriaPorUsuario.delete(clave);
   memoriaPorUsuario.set(clave, [...historial.slice(-(MAX_HISTORIAL - 1)), { pregunta, tipo }]);
 
   if (memoriaPorUsuario.size > MAX_USUARIOS_EN_MEMORIA) {
@@ -46,7 +49,6 @@ function guardarMemoria(clave, pregunta, tipo) {
   }
 }
 
-// Quita tildes y pasa a minúsculas: "Atención" -> "atencion"
 function normalizar(texto) {
   return String(texto || '')
     .normalize('NFD')
@@ -140,9 +142,6 @@ async function columnasDe(tabla) {
   return columnas;
 }
 
-// Solo estas tablas y columnas pueden llegar a la IA (Google Gemini).
-// Se excluyen a propósito RUT, correos, teléfonos, direcciones y todo lo relacionado con claves.
-// Una tabla con lista vacía aporta únicamente su conteo de registros.
 const DATOS_PERMITIDOS_IA = {
   repuesto: ['codigo', 'nombre', 'stock_actual', 'stock_minimo', 'ubicacion'],
   vehiculo: ['patente', 'marca', 'modelo', 'anio'],
@@ -151,17 +150,16 @@ const DATOS_PERMITIDOS_IA = {
     'estado', 'diagnostico', 'total_estimado',
   ],
   cotizacion: ['id_cotizacion', 'fecha_emision', 'estado', 'total'],
-  cliente: [], // solo el conteo
+  cliente: [],
 };
 
 function datosPermitidosParaRol(rol) {
   const datos = { ...DATOS_PERMITIDOS_IA };
-  // Solo el administrador puede consultar al personal (sin RUT ni correo)
   if (rol === 'Administrador') datos.mecanico = ['nombre', 'cargo', 'activo'];
   return datos;
 }
 
-async function resumenTablaSegura(tabla, columnasPermitidas, limite = 35) {
+async function resumenTablaSegura(tabla, columnasPermitidas, idTaller, limite = 35) {
   try {
     const tablas = await tablasPublicas();
     if (!tablas.has(tabla)) return null;
@@ -169,14 +167,27 @@ async function resumenTablaSegura(tabla, columnasPermitidas, limite = 35) {
     const cols = await columnasDe(tabla);
     if (cols.size === 0) return null;
 
+    const tieneTaller = cols.has('id_taller');
     const seguras = columnasPermitidas.filter((c) => cols.has(c));
 
-    const countRes = await db.query(`SELECT COUNT(*)::int AS total FROM "${tabla}"`);
+    const whereTaller = tieneTaller && idTaller ? 'WHERE id_taller = $1' : '';
+    const paramsCount = tieneTaller && idTaller ? [idTaller] : [];
+
+    const countRes = await db.query(
+      `SELECT COUNT(*)::int AS total FROM "${tabla}" ${whereTaller}`,
+      paramsCount
+    );
     const resultado = { total_registros: Number(countRes.rows[0]?.total || 0), registros: [] };
     if (seguras.length === 0) return resultado;
 
     const seleccion = seguras.map((c) => `"${c}"`).join(', ');
-    const rowsRes = await db.query(`SELECT ${seleccion} FROM "${tabla}" LIMIT $1`, [limite]);
+    const paramsRows = tieneTaller && idTaller ? [idTaller, limite] : [limite];
+    const placeholderLimite = tieneTaller && idTaller ? '$2' : '$1';
+
+    const rowsRes = await db.query(
+      `SELECT ${seleccion} FROM "${tabla}" ${whereTaller} LIMIT ${placeholderLimite}`,
+      paramsRows
+    );
     resultado.registros = rowsRes.rows;
     return resultado;
   } catch (err) {
@@ -191,15 +202,15 @@ async function resumenTablaSegura(tabla, columnasPermitidas, limite = 35) {
 
 const FILTRO_STOCK_CRITICO = `COALESCE(stock_actual, 0) <= COALESCE(stock_minimo, 0)`;
 
-async function obtenerStockCritico(limite = 30) {
+async function obtenerStockCritico(idTaller, limite = 30) {
   const [listaRes, totalesRes] = await Promise.all([
     db.query(
       `SELECT id_repuesto, codigo, nombre, stock_actual, stock_minimo, ubicacion
        FROM repuesto
-       WHERE ${FILTRO_STOCK_CRITICO}
+       WHERE ${FILTRO_STOCK_CRITICO} AND id_taller = $1
        ORDER BY COALESCE(stock_actual, 0) ASC, id_repuesto ASC
-       LIMIT $1`,
-      [limite]
+       LIMIT $2`,
+      [idTaller, limite]
     ),
     db.query(
       `SELECT
@@ -207,7 +218,8 @@ async function obtenerStockCritico(limite = 30) {
          COUNT(*) FILTER (WHERE COALESCE(stock_actual, 0) <= 0)::int AS agotados,
          COUNT(*) FILTER (WHERE COALESCE(stock_actual, 0) > 0)::int AS criticos
        FROM repuesto
-       WHERE ${FILTRO_STOCK_CRITICO}`
+       WHERE ${FILTRO_STOCK_CRITICO} AND id_taller = $1`,
+      [idTaller]
     ),
   ]);
 
@@ -231,8 +243,7 @@ async function obtenerStockCritico(limite = 30) {
   };
 }
 
-async function obtenerEstadisticasOrdenes() {
-  // orden_trabajo no tiene id_cliente: el cliente se obtiene vía vehiculo
+async function obtenerEstadisticasOrdenes(idTaller) {
   const r = await db.query(
     `SELECT
        COUNT(*)::int AS total_ordenes,
@@ -244,7 +255,9 @@ async function obtenerEstadisticasOrdenes() {
        COUNT(*) FILTER (WHERE LOWER(COALESCE(ot.estado, '')) LIKE '%ingres%')::int AS ingresadas,
        COALESCE(SUM(ot.total_estimado), 0)::numeric AS suma_estimada
      FROM orden_trabajo ot
-     LEFT JOIN vehiculo v ON v.id_vehiculo = ot.id_vehiculo`
+     LEFT JOIN vehiculo v ON v.id_vehiculo = ot.id_vehiculo AND v.id_taller = ot.id_taller
+     WHERE ot.id_taller = $1`,
+    [idTaller]
   );
   return r.rows[0] || {};
 }
@@ -271,8 +284,8 @@ const formatoCLP = (n) => `$${Number(n || 0).toLocaleString('es-CL')}`;
 /* Handlers por intención                                              */
 /* ------------------------------------------------------------------ */
 
-async function responderInventario() {
-  const { repuestos, total, agotados, criticos, unidadesMostradas } = await obtenerStockCritico(30);
+async function responderInventario(idTaller) {
+  const { repuestos, total, agotados, criticos, unidadesMostradas } = await obtenerStockCritico(idTaller, 30);
 
   let respuesta;
   if (total === 0) {
@@ -303,7 +316,7 @@ async function responderInventario() {
   };
 }
 
-async function responderCotizaciones() {
+async function responderCotizaciones(idTaller) {
   const cols = await columnasDe('cotizacion');
   if (cols.size === 0) {
     return {
@@ -316,7 +329,6 @@ async function responderCotizaciones() {
     };
   }
 
-  // Selecciona solo las columnas que existen; las que faltan salen como NULL
   const deseadas = [
     'id_cotizacion',
     'fecha_cotizacion',
@@ -328,8 +340,14 @@ async function responderCotizaciones() {
   ];
   const seleccion = deseadas.map((c) => (cols.has(c) ? `"${c}"` : `NULL AS "${c}"`)).join(', ');
   const orden = cols.has('id_cotizacion') ? 'ORDER BY id_cotizacion DESC' : '';
+  const where = cols.has('id_taller') ? 'WHERE id_taller = $1' : '';
+  const params = cols.has('id_taller') ? [idTaller, 25] : [25];
+  const limitParam = cols.has('id_taller') ? '$2' : '$1';
 
-  const cotRes = await db.query(`SELECT ${seleccion} FROM cotizacion ${orden} LIMIT 25`);
+  const cotRes = await db.query(
+    `SELECT ${seleccion} FROM cotizacion ${where} ${orden} LIMIT ${limitParam}`,
+    params
+  );
   const cotizaciones = cotRes.rows;
   const totales = cotizaciones.map((c) => Number(c.total || 0));
   const suma = totales.reduce((a, b) => a + b, 0);
@@ -351,8 +369,7 @@ async function responderCotizaciones() {
   };
 }
 
-// "¿Qué necesita atención en el taller?": órdenes abiertas + stock crítico
-async function responderAtencion() {
+async function responderAtencion(idTaller) {
   const [abiertasRes, stats, stock] = await Promise.all([
     db.query(
       `SELECT
@@ -365,13 +382,15 @@ async function responderAtencion() {
          v.marca,
          v.modelo
        FROM orden_trabajo ot
-       LEFT JOIN vehiculo v ON v.id_vehiculo = ot.id_vehiculo
+       LEFT JOIN vehiculo v ON v.id_vehiculo = ot.id_vehiculo AND v.id_taller = ot.id_taller
        WHERE LOWER(COALESCE(ot.estado, '')) ~ '(pend|proces|ingres)'
+         AND ot.id_taller = $1
        ORDER BY ot.fecha_ingreso ASC NULLS LAST, ot.id_ot ASC
-       LIMIT 25`
+       LIMIT 25`,
+      [idTaller]
     ),
-    obtenerEstadisticasOrdenes(),
-    obtenerStockCritico(10),
+    obtenerEstadisticasOrdenes(idTaller),
+    obtenerStockCritico(idTaller, 10),
   ]);
 
   const abiertas = abiertasRes.rows;
@@ -417,16 +436,18 @@ async function responderAtencion() {
   };
 }
 
-async function responderEstadisticas(pregunta) {
+async function responderEstadisticas(pregunta, idTaller) {
   const [ordRes, stats] = await Promise.all([
     db.query(
       `SELECT id_ot AS numero_orden, fecha_ingreso AS fecha_servicio, estado,
               diagnostico AS trabajo, total_estimado
        FROM orden_trabajo
+       WHERE id_taller = $1
        ORDER BY id_ot DESC
-       LIMIT 25`
+       LIMIT 25`,
+      [idTaller]
     ),
-    obtenerEstadisticasOrdenes(),
+    obtenerEstadisticasOrdenes(idTaller),
   ]);
 
   const resumen = armarResumenEstadistico(stats);
@@ -450,13 +471,13 @@ async function responderEstadisticas(pregunta) {
   };
 }
 
-async function responderConsultaGeneral(pregunta, historialPrevio = [], rol = '') {
+async function responderConsultaGeneral(pregunta, historialPrevio = [], rol = '', idTaller = null) {
   const permitidos = datosPermitidosParaRol(rol);
 
   const entradas = await Promise.all(
     Object.entries(permitidos).map(async ([tabla, columnas]) => [
       tabla,
-      await resumenTablaSegura(tabla, columnas, 35),
+      await resumenTablaSegura(tabla, columnas, idTaller, 35),
     ])
   );
 
@@ -505,6 +526,11 @@ router.post('/limpiar', (req, res) => {
 
 router.post('/preguntar', limiteIA, async (req, res) => {
   try {
+    const idTaller = obtenerIdTaller(req);
+    if (!idTaller) {
+      return res.status(401).json({ error: 'Token sin taller asociado' });
+    }
+
     const pregunta = String(req.body?.pregunta || '').trim();
     if (!pregunta) {
       return res.status(400).json({ error: 'Debes enviar una pregunta.' });
@@ -517,11 +543,11 @@ router.post('/preguntar', limiteIA, async (req, res) => {
     const historialPrevio = memoriaPorUsuario.get(claveUsuario) || [];
 
     const manejadores = {
-      inventario: responderInventario,
-      cotizaciones: responderCotizaciones,
-      atencion: responderAtencion,
-      estadisticas: () => responderEstadisticas(pregunta),
-      general: () => responderConsultaGeneral(pregunta, historialPrevio, rolDe(req)),
+      inventario: () => responderInventario(idTaller),
+      cotizaciones: () => responderCotizaciones(idTaller),
+      atencion: () => responderAtencion(idTaller),
+      estadisticas: () => responderEstadisticas(pregunta, idTaller),
+      general: () => responderConsultaGeneral(pregunta, historialPrevio, rolDe(req), idTaller),
     };
 
     const intencion = detectarIntencion(pregunta);
@@ -542,7 +568,6 @@ router.post('/preguntar', limiteIA, async (req, res) => {
 /* Consulta por patente + IA                                           */
 /* ------------------------------------------------------------------ */
 
-// Acepta "ab-cd-12", "AB CD 12", etc.
 const limpiarPatente = (valor) => String(valor || '').replace(/[\s-]/g, '').toUpperCase();
 
 const BUSCAR_VEHICULO_SQL = `UPPER(REPLACE(REPLACE(TRIM(v.patente), '-', ''), ' ', '')) = $1`;
@@ -552,7 +577,6 @@ router.post('/patente/recomendacion-ia', limiteIA, async (req, res) => {
     const { vehiculo, ordenes } = req.body || {};
     const listaOrdenes = Array.isArray(ordenes) ? ordenes : [];
 
-    // Solo se envía lo necesario a la IA: nada del cliente ni la patente
     const vehiculoSeguro = vehiculo
       ? { marca: vehiculo.marca, modelo: vehiculo.modelo, anio: vehiculo.anio }
       : null;
@@ -574,9 +598,13 @@ router.post('/patente/recomendacion-ia', limiteIA, async (req, res) => {
   }
 });
 
-// GET /consulta/:patente
 router.get('/consulta/:patente', async (req, res) => {
   try {
+    const idTaller = obtenerIdTaller(req);
+    if (!idTaller) {
+      return res.status(401).json({ error: 'Token sin taller asociado' });
+    }
+
     const patenteBuscada = limpiarPatente(req.params.patente);
     if (!patenteBuscada) {
       return res.status(400).json({ error: 'Debes indicar una patente.' });
@@ -585,12 +613,12 @@ router.get('/consulta/:patente', async (req, res) => {
     const vehRes = await db.query(
       `SELECT
          v.id_vehiculo, v.patente, v.marca, v.modelo, v.anio,
-         c.nombre AS nombre_cliente, c.rut, c.telefono, c.email
+         c.nombre_razon_social AS nombre_cliente, c.rut, c.telefono, c.email
        FROM vehiculo v
-       LEFT JOIN cliente c ON c.id_cliente = v.id_cliente
-       WHERE ${BUSCAR_VEHICULO_SQL}
+       LEFT JOIN cliente c ON c.id_cliente = v.id_cliente AND c.id_taller = v.id_taller
+       WHERE ${BUSCAR_VEHICULO_SQL} AND v.id_taller = $2
        LIMIT 1`,
-      [patenteBuscada]
+      [patenteBuscada, idTaller]
     );
 
     if (!vehRes.rows.length) {
@@ -601,10 +629,10 @@ router.get('/consulta/:patente', async (req, res) => {
     const histRes = await db.query(
       `SELECT id_ot AS id_orden, fecha_ingreso, diagnostico AS descripcion_falla, total_estimado, estado
        FROM orden_trabajo
-       WHERE id_vehiculo = $1
+       WHERE id_vehiculo = $1 AND id_taller = $2
        ORDER BY fecha_ingreso DESC NULLS LAST, id_ot DESC
        LIMIT 50`,
-      [vehiculo.id_vehiculo]
+      [vehiculo.id_vehiculo, idTaller]
     );
 
     return res.json({ vehiculo, historial: histRes.rows });
@@ -613,9 +641,13 @@ router.get('/consulta/:patente', async (req, res) => {
   }
 });
 
-// POST /ia/analizar-vehiculo
 router.post('/ia/analizar-vehiculo', limiteIA, async (req, res) => {
   try {
+    const idTaller = obtenerIdTaller(req);
+    if (!idTaller) {
+      return res.status(401).json({ error: 'Token sin taller asociado' });
+    }
+
     const patenteBuscada = limpiarPatente(req.body?.patente);
     if (!patenteBuscada) {
       return res.status(400).json({ error: 'Falta la patente del vehículo.' });
@@ -624,9 +656,9 @@ router.post('/ia/analizar-vehiculo', limiteIA, async (req, res) => {
     const vehRes = await db.query(
       `SELECT v.id_vehiculo, v.patente, v.marca, v.modelo, v.anio
        FROM vehiculo v
-       WHERE ${BUSCAR_VEHICULO_SQL}
+       WHERE ${BUSCAR_VEHICULO_SQL} AND v.id_taller = $2
        LIMIT 1`,
-      [patenteBuscada]
+      [patenteBuscada, idTaller]
     );
 
     if (!vehRes.rows.length) {
@@ -637,10 +669,10 @@ router.post('/ia/analizar-vehiculo', limiteIA, async (req, res) => {
     const histRes = await db.query(
       `SELECT id_ot AS id_orden, fecha_ingreso, diagnostico AS descripcion_falla, estado
        FROM orden_trabajo
-       WHERE id_vehiculo = $1
+       WHERE id_vehiculo = $1 AND id_taller = $2
        ORDER BY fecha_ingreso DESC NULLS LAST, id_ot DESC
        LIMIT 20`,
-      [vehiculo.id_vehiculo]
+      [vehiculo.id_vehiculo, idTaller]
     );
 
     const ordenes = histRes.rows;

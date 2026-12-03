@@ -15,7 +15,11 @@ import {
   Car,
   Package,
   Bot,
-  ArrowRight
+  ArrowRight,
+  Building2,
+  Phone,
+  MapPin,
+  FileText
 } from 'lucide-react'
 
 const CLAVE_TEMA = 'temaMenuAutoAdmin'
@@ -159,12 +163,30 @@ const ESTILOS = `
   display: flex; align-items: center; justify-content: center;
 }
 
-.lg-form-panel { padding: clamp(26px, 5vw, 44px) clamp(20px, 5vw, 40px); }
+.lg-form-panel { padding: clamp(26px, 5vw, 40px) clamp(20px, 5vw, 40px); }
 .lg-marca-movil { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
 .lg-marca-movil .lg-logo { background-color: #2563eb; border: none; box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35); width: 44px; height: 44px; }
 .lg-marca-movil strong { display: block; font-size: 20px; letter-spacing: -0.4px; line-height: 1.2; }
 .lg-marca-movil span { font-size: 12px; color: var(--secundario); }
 
+.lg-tabs {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  padding: 4px; margin-bottom: 20px;
+  background-color: var(--campo);
+  border: 1px solid var(--borde);
+  border-radius: 12px;
+}
+.lg-tab {
+  min-height: 38px; border: none; border-radius: 9px;
+  background: transparent; color: var(--secundario);
+  font-size: 13px; font-weight: 700; cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+.lg-tab.activa {
+  background-color: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+}
 
 .lg-insignia {
   display: inline-flex; align-items: center; gap: 8px;
@@ -174,13 +196,20 @@ const ESTILOS = `
   font-size: 12px; font-weight: 600; margin-bottom: 12px;
 }
 .lg-form-panel h1 { margin: 0 0 8px; font-size: clamp(24px, 5vw, 30px); font-weight: 800; letter-spacing: -0.6px; line-height: 1.15; }
-.lg-subtitulo { margin: 0 0 20px; color: var(--secundario); font-size: 14px; line-height: 1.55; }
+.lg-subtitulo { margin: 0 0 18px; color: var(--secundario); font-size: 14px; line-height: 1.55; }
 
-.lg-form { display: grid; gap: 14px; }
+.lg-form { display: grid; gap: 13px; }
+.lg-fila-doble {
+  display: grid; grid-template-columns: 1fr; gap: 13px;
+}
+@media (min-width: 520px) {
+  .lg-fila-doble { grid-template-columns: 1fr 1fr; }
+}
+
 .lg-campo-etiqueta { display: block; font-size: 12px; font-weight: 600; color: var(--secundario); margin-bottom: 6px; }
 .lg-campo {
   display: flex; align-items: center; gap: 10px;
-  min-height: 50px; padding: 0 14px;
+  min-height: 48px; padding: 0 14px;
   background-color: var(--campo); border: 1px solid var(--borde);
   border-radius: 12px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
@@ -193,7 +222,7 @@ const ESTILOS = `
 .lg-campo input {
   flex: 1; min-width: 0; width: 100%;
   background: transparent; border: none; outline: none;
-  color: var(--texto); font-size: 15px;
+  color: var(--texto); font-size: 14px;
 }
 .lg-campo input::placeholder { color: var(--secundario); opacity: 1; }
 .lg-campo input:-webkit-autofill {
@@ -201,13 +230,16 @@ const ESTILOS = `
   transition: background-color 9999s ease-out 0s;
 }
 .lg-ojo {
-  width: 40px; height: 40px; margin-right: -8px; flex-shrink: 0;
+  width: 38px; height: 38px; margin-right: -8px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
   background: none; border: none; border-radius: 8px;
   color: var(--secundario); cursor: pointer;
 }
 
 .lg-error {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 14px; border-radius: 12px; margin-bottom: 14px;
+  font-size: 13px; line-height: 1.45;
   background-color: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.35);
   color: #ef4444;
 }
@@ -215,7 +247,7 @@ const ESTILOS = `
 
 .lg-enviar {
   display: flex; align-items: center; justify-content: center; gap: 8px;
-  width: 100%; min-height: 52px; margin-top: 4px;
+  width: 100%; min-height: 50px; margin-top: 4px;
   border: none; border-radius: 12px;
   background-color: #2563eb; color: #ffffff;
   font-size: 15px; font-weight: 700; cursor: pointer;
@@ -238,31 +270,44 @@ const ESTILOS = `
   .lg-volver:hover, .lg-icono-btn:hover { border-color: #2563eb; }
   .lg-enviar:hover:not(:disabled) { background-color: #1d4ed8; }
   .lg-ojo:hover { color: var(--texto); background-color: var(--boton); }
+  .lg-tab:not(.activa):hover { color: var(--texto); }
 }
 
 @media (min-width: 900px) {
-  .lg-card { max-width: 980px; grid-template-columns: 1.05fr 1fr; }
+  .lg-card { max-width: 980px; grid-template-columns: 1.02fr 1.05fr; }
   .lg-marca { display: flex; }
   .lg-marca-movil { display: none; }
   .lg-form-panel { display: flex; flex-direction: column; justify-content: center; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lg-root, .lg-campo, .lg-enviar { transition: none; }
+  .lg-root, .lg-campo, .lg-enviar, .lg-tab { transition: none; }
   .lg-girar { animation: none; }
 }
 `
 
 export default function Login({ onLoginSuccess, onVolver }) {
   const [tema, setTema] = useState(leerTemaInicial)
+  const [modo, setModo] = useState('login') // 'login' | 'registro'
+
+  // Campos compartidos
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [mostrarClave, setMostrarClave] = useState(false)
+
+  // Campos de creación de cuenta (taller)
+  const [nombreTaller, setNombreTaller] = useState('')
+  const [rutTaller, setRutTaller] = useState('')
+  const [telefonoTaller, setTelefonoTaller] = useState('')
+  const [direccionTaller, setDireccionTaller] = useState('')
+  const [confirmarPassword, setConfirmarPassword] = useState('')
+
   const [error, setError] = useState('')
   const [cargando, setCargando] = useState(false)
 
   const colores = TEMAS[tema]
   const esOscuro = tema === 'oscuro'
+  const esRegistro = modo === 'registro'
 
   const variablesTema = {
     '--fondo': colores.fondo,
@@ -285,22 +330,61 @@ export default function Login({ onLoginSuccess, onVolver }) {
     guardarTema(nuevo)
   }
 
+  const cambiarModo = (nuevoModo) => {
+    setModo(nuevoModo)
+    setError('')
+    setMostrarClave(false)
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+
+    if (esRegistro) {
+      if (!nombreTaller.trim()) {
+        setError('Debes ingresar el nombre de tu taller.')
+        return
+      }
+      if (password.length < 6) {
+        setError('La contraseña debe tener al menos 6 caracteres.')
+        return
+      }
+      if (password !== confirmarPassword) {
+        setError('Las contraseñas no coinciden.')
+        return
+      }
+    }
+
     setCargando(true)
 
     try {
-      const response = await fetch('/api/auth/login', {
+      const endpoint = esRegistro ? '/api/auth/registro-taller' : '/api/auth/login'
+      const payload = esRegistro
+        ? {
+            nombre_taller: nombreTaller.trim(),
+            rut_taller: rutTaller.trim() || null,
+            telefono_taller: telefonoTaller.trim() || null,
+            direccion_taller: direccionTaller.trim() || null,
+            email: email.trim(),
+            password
+          }
+        : {
+            email: email.trim(),
+            password
+          }
+
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password })
+        body: JSON.stringify(payload)
       })
 
       const data = await response.json().catch(() => ({}))
 
       if (!response.ok) {
-        throw new Error(data.error || 'Credenciales inválidas')
+        throw new Error(
+          data.error || (esRegistro ? 'No se pudo crear la cuenta del taller' : 'Credenciales inválidas')
+        )
       }
 
       localStorage.setItem('token', data.token)
@@ -381,14 +465,37 @@ export default function Login({ onLoginSuccess, onVolver }) {
               </div>
             </div>
 
+            <div className="lg-tabs" role="tablist" aria-label="Modo de acceso">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!esRegistro}
+                className={`lg-tab ${!esRegistro ? 'activa' : ''}`}
+                onClick={() => cambiarModo('login')}
+              >
+                Iniciar sesión
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={esRegistro}
+                className={`lg-tab ${esRegistro ? 'activa' : ''}`}
+                onClick={() => cambiarModo('registro')}
+              >
+                Crear cuenta
+              </button>
+            </div>
+
             <div>
               <div className="lg-insignia">
                 <ShieldCheck size={14} />
-                Acceso para talleres registrados
+                {esRegistro ? 'Registro de nuevo taller mecánico' : 'Acceso para talleres registrados'}
               </div>
-              <h1>Bienvenido</h1>
+              <h1>{esRegistro ? 'Crear cuenta' : 'Bienvenido'}</h1>
               <p className="lg-subtitulo">
-                Ingresa con tu cuenta para administrar tu taller mecánico.
+                {esRegistro
+                  ? 'Registra tu taller para comenzar a administrar clientes, vehículos, órdenes e inventario.'
+                  : 'Ingresa con tu cuenta para administrar tu taller mecánico.'}
               </p>
             </div>
 
@@ -400,9 +507,80 @@ export default function Login({ onLoginSuccess, onVolver }) {
             )}
 
             <form className="lg-form" onSubmit={handleSubmit}>
+              {esRegistro && (
+                <>
+                  <div>
+                    <label htmlFor="lg-nombre-taller" className="lg-campo-etiqueta">
+                      Nombre del taller *
+                    </label>
+                    <div className="lg-campo">
+                      <Building2 size={18} />
+                      <input
+                        id="lg-nombre-taller"
+                        type="text"
+                        value={nombreTaller}
+                        onChange={(e) => setNombreTaller(e.target.value)}
+                        placeholder="Ej: Taller Mecánico Los Andes"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="lg-fila-doble">
+                    <div>
+                      <label htmlFor="lg-rut-taller" className="lg-campo-etiqueta">
+                        RUT taller (opcional)
+                      </label>
+                      <div className="lg-campo">
+                        <FileText size={18} />
+                        <input
+                          id="lg-rut-taller"
+                          type="text"
+                          value={rutTaller}
+                          onChange={(e) => setRutTaller(e.target.value)}
+                          placeholder="76.123.456-7"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label htmlFor="lg-tel-taller" className="lg-campo-etiqueta">
+                        Teléfono (opcional)
+                      </label>
+                      <div className="lg-campo">
+                        <Phone size={18} />
+                        <input
+                          id="lg-tel-taller"
+                          type="tel"
+                          value={telefonoTaller}
+                          onChange={(e) => setTelefonoTaller(e.target.value)}
+                          placeholder="+56 9 1234 5678"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="lg-dir-taller" className="lg-campo-etiqueta">
+                      Dirección (opcional)
+                    </label>
+                    <div className="lg-campo">
+                      <MapPin size={18} />
+                      <input
+                        id="lg-dir-taller"
+                        type="text"
+                        value={direccionTaller}
+                        onChange={(e) => setDireccionTaller(e.target.value)}
+                        placeholder="Av. Principal 123, Comuna"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
               <div>
                 <label htmlFor="lg-email" className="lg-campo-etiqueta">
-                  Correo de acceso
+                  {esRegistro ? 'Correo del administrador *' : 'Correo de acceso'}
                 </label>
                 <div className="lg-campo">
                   <Mail size={19} />
@@ -412,47 +590,69 @@ export default function Login({ onLoginSuccess, onVolver }) {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="Correo electrónico"
-                    autoComplete="username"
+                    autoComplete={esRegistro ? 'email' : 'username'}
                     required
                   />
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="lg-clave" className="lg-campo-etiqueta">
-                  Contraseña
-                </label>
-                <div className="lg-campo">
-                  <Lock size={19} />
-                  <input
-                    id="lg-clave"
-                    type={mostrarClave ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Contraseña"
-                    autoComplete="current-password"
-                    required
-                  />
-                  <button
-                    type="button"
-                    className="lg-ojo"
-                    onClick={() => setMostrarClave((v) => !v)}
-                    aria-label={mostrarClave ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                  >
-                    {mostrarClave ? <EyeOff size={19} /> : <Eye size={19} />}
-                  </button>
+              <div className={esRegistro ? 'lg-fila-doble' : undefined}>
+                <div>
+                  <label htmlFor="lg-clave" className="lg-campo-etiqueta">
+                    {esRegistro ? 'Contraseña (mín. 6) *' : 'Contraseña'}
+                  </label>
+                  <div className="lg-campo">
+                    <Lock size={19} />
+                    <input
+                      id="lg-clave"
+                      type={mostrarClave ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Contraseña"
+                      autoComplete={esRegistro ? 'new-password' : 'current-password'}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="lg-ojo"
+                      onClick={() => setMostrarClave((v) => !v)}
+                      aria-label={mostrarClave ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    >
+                      {mostrarClave ? <EyeOff size={19} /> : <Eye size={19} />}
+                    </button>
+                  </div>
                 </div>
+
+                {esRegistro && (
+                  <div>
+                    <label htmlFor="lg-clave-confirmar" className="lg-campo-etiqueta">
+                      Confirmar contraseña *
+                    </label>
+                    <div className="lg-campo">
+                      <Lock size={19} />
+                      <input
+                        id="lg-clave-confirmar"
+                        type={mostrarClave ? 'text' : 'password'}
+                        value={confirmarPassword}
+                        onChange={(e) => setConfirmarPassword(e.target.value)}
+                        placeholder="Repite la contraseña"
+                        autoComplete="new-password"
+                        required
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <button type="submit" className="lg-enviar" disabled={cargando}>
                 {cargando ? (
                   <>
                     <Loader2 size={18} className="lg-girar" />
-                    Ingresando…
+                    {esRegistro ? 'Creando cuenta…' : 'Ingresando…'}
                   </>
                 ) : (
                   <>
-                    Ingresar
+                    {esRegistro ? 'Crear cuenta y entrar' : 'Ingresar'}
                     <ArrowRight size={18} />
                   </>
                 )}

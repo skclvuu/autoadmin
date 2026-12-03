@@ -57,13 +57,27 @@ router.get('/:patente', limitarConsultas, async (req, res) => {
       return res.status(400).json({ error: 'Ingresa una patente válida.' });
     }
 
-    const vehRes = await db.query(
-      `SELECT id_vehiculo, patente, marca, modelo, anio
-       FROM vehiculo
-       WHERE UPPER(REPLACE(REPLACE(TRIM(patente), '-', ''), ' ', '')) = $1
-       LIMIT 1`,
-      [patente]
-    );
+    const rawTaller = req.query.id_taller;
+    const idTallerFiltro = rawTaller && /^\d+$/.test(String(rawTaller)) ? Number(rawTaller) : null;
+
+    const vehRes = idTallerFiltro
+      ? await db.query(
+          `SELECT v.id_vehiculo, v.patente, v.marca, v.modelo, v.anio, t.nombre AS nombre_taller
+           FROM vehiculo v
+           LEFT JOIN taller t ON t.id_taller = v.id_taller
+           WHERE UPPER(REPLACE(REPLACE(TRIM(v.patente), '-', ''), ' ', '')) = $1
+             AND v.id_taller = $2
+           LIMIT 1`,
+          [patente, idTallerFiltro]
+        )
+      : await db.query(
+          `SELECT v.id_vehiculo, v.patente, v.marca, v.modelo, v.anio, t.nombre AS nombre_taller
+           FROM vehiculo v
+           LEFT JOIN taller t ON t.id_taller = v.id_taller
+           WHERE UPPER(REPLACE(REPLACE(TRIM(v.patente), '-', ''), ' ', '')) = $1
+           LIMIT 1`,
+          [patente]
+        );
 
     if (!vehRes.rows.length) {
       return res.status(404).json({
@@ -90,6 +104,7 @@ router.get('/:patente', limitarConsultas, async (req, res) => {
     }));
 
     return res.json({
+      taller: vehiculo.nombre_taller || null,
       vehiculo: {
         patente: vehiculo.patente,
         marca: vehiculo.marca,
