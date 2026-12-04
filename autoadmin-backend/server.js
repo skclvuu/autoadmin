@@ -5,7 +5,7 @@ const {
   helmet, corsConfig, limiteGeneral, limiteLogin,
   limiteCorreos, limiteChatbot, verificarToken, soloRoles
 } = require('./middlewares/seguridad');
-const db = require('./db'); // Conexión a PostgreSQL (Pool de pg)
+const db = require('./db'); // Conexión a PostgreSQL (Pool de pg o wrapper con .query)
 const path = require('path');
 const cron = require('node-cron');
 const authRoutes = require('./routes/authRoutes');
@@ -26,6 +26,334 @@ const escapeHtml = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
   ));
+
+let tieneColumnaPrecioUnitarioCache = null;
+async function tieneColumnaPrecioUnitario(client) {
+  if (tieneColumnaPrecioUnitarioCache !== null) return tieneColumnaPrecioUnitarioCache;
+  try {
+    const r = await client.query(
+      `SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'repuesto' AND column_name = 'precio_unitario'
+       LIMIT 1`
+    );
+    tieneColumnaPrecioUnitarioCache = r.rows.length > 0;
+  } catch {
+    tieneColumnaPrecioUnitarioCache = false;
+  }
+  return tieneColumnaPrecioUnitarioCache;
+}
+
+async function sincronizarMecanicosOt(client, idTaller, idOt, body) {
+  const rawLista = Array.isArray(body.mecanicos)
+    ? body.mecanicos
+    : Array.isArray(body.ids_mecanicos)
+      ? body.ids_mecanicos.map((id, idx) => ({
+          id_mecanico: id,
+          rol_asignado: idx === 0 ? 'Principal' : 'Apoyo'
+        }))
+      : body.id_mecanico
+        ? [{ id_mecanico: body.id_mecanico, rol_asignado: 'Principal' }]
+        : null;
+
+  if (rawLista === null) return null;
+
+  const mapa = new Map();
+  for (const item of rawLista) {
+    const idMec = Number(item?.id_mecanico ?? item);
+    if (!Number.isInteger(idMec) || idMec <= 0) continue;
+    const rol =
+      String(item?.rol_asignado || (mapa.size === 0 ? 'Principal' : 'Apoyo')).trim() || 'Apoyo';
+    if (!mapa.has(idMec)) {
+      mapa.set(idMec, { id_mecanico: idMec, rol_asignado: rol });
+    }
+  }
+
+  const asignaciones = Array.from(mapa.values());
+  const ids = asignaciones.map((a) => a.id_mecanico);
+
+  const validosRes = await client.query(
+    'SELECT id_mecanico FROM mecanico WHERE id_taller = $1 AND id_mecanico = ANY($2::int[])',
+    [idTaller, ids]
+  );
+  const setValidos = new Set(validosRes.rows.map((r) => Number(r.id_mecanico)));
+  const filtradas = asignaciones.filter((a) => setValidos.has(a.id_mecanico));
+
+  if (filtradas.length === 0) {
+    await client.query('DELETE FROM ot_mecanico WHERE id_ot = $1', [idOt]);
+    return [];
+  }
+
+  await client.query(
+    'DELETE FROM ot_mecanico WHERE id_ot = $1 AND NOT (id_mecanico = ANY($2::int[]))',
+    [idOt, filtradas.map((a) => a.id_mecanico)]
+  );
+
+  for (const asig of filtradas) {
+    await client.query(
+      `INSERT INTO ot_mecanico (id_ot, id_mecanico, fecha_asignacion, rol_asignado)
+       VALUES ($1, $2, CURRENT_DATE, $3)
+       ON CONFLICT (id_ot, id_mecanico)
+       DO UPDATE SET rol_asignado = EXCLUDED.rol_asignado`,
+      [idOt, asig.id_mecanico, asig.rol_asignado]
+    );
+  }
+
+  return filtradas;
+}
+
+async function registrarMovimientoStock(client, {
+  idRepuesto,
+  tipo,
+  cantidad,
+  anterior,
+  nuevo,
+  motivo,
+  idOt,
+  idUsuario,
+  idTaller
+}) {
+  await client.query(
+    `INSERT INTO movimiento_inventario (
+       id_repuesto, tipo, cantidad, anterior, nuevo, motivo, id_ot, id_usuario, id_taller
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [idRepuesto, tipo, cantidad, anterior, nuevo, motivo, idOt || null, idUsuario || null, idTaller]
+  );
+}
+
+async function sincronizarRepuestosOt(client, idTaller, idOt, idUsuario, body, { devolverTodo = false } = {}) {
+  const tienePrecioCol = await tieneColumnaPrecioUnitario(client);
+
+  const actualesRes = await client.query(
+    `SELECT otr.id_repuesto, otr.cantidad, otr.precio_unitario, r.codigo, r.nombre, r.stock_actual, r.stock_minimo
+     FROM ot_repuesto otr
+     JOIN repuesto r ON r.id_repuesto = otr.id_repuesto
+     WHERE otr.id_ot = $1 AND r.id_taller = $2`,
+    [idOt, idTaller]
+  );
+
+  const mapaActual = new Map();
+  for (const row of actualesRes.rows) {
+    mapaActual.set(Number(row.id_repuesto), {
+      id_repuesto: Number(row.id_repuesto),
+      cantidad: Number(row.cantidad) || 0,
+      precio_unitario: Number(row.precio_unitario) || 0
+    });
+  }
+
+  if (devolverTodo) {
+    for (const [, prev] of mapaActual.entries()) {
+      const repRes = await client.query(
+        'SELECT id_repuesto, stock_actual, stock_minimo FROM repuesto WHERE id_repuesto = $1 AND id_taller = $2',
+        [prev.id_repuesto, idTaller]
+      );
+      if (repRes.rows.length > 0 && prev.cantidad > 0) {
+        const rep = repRes.rows[0];
+        const anterior = Number(rep.stock_actual) || 0;
+        const nuevo = anterior + prev.cantidad;
+        await client.query(
+          'UPDATE repuesto SET stock_actual = $1 WHERE id_repuesto = $2 AND id_taller = $3',
+          [nuevo, prev.id_repuesto, idTaller]
+        );
+        await registrarMovimientoStock(client, {
+          idRepuesto: prev.id_repuesto,
+          tipo: 'Entrada',
+          cantidad: prev.cantidad,
+          anterior,
+          nuevo,
+          motivo: `Devolución eliminación OT #${idOt}`,
+          idOt,
+          idUsuario,
+          idTaller
+        });
+      }
+    }
+    await client.query('DELETE FROM ot_repuesto WHERE id_ot = $1', [idOt]);
+    return [];
+  }
+
+  if (!Array.isArray(body.repuestos)) {
+    return actualesRes.rows;
+  }
+
+  const mapaDeseado = new Map();
+  for (const item of body.repuestos) {
+    const idRep = Number(item?.id_repuesto);
+    const cant = Number(item?.cantidad);
+    if (!Number.isInteger(idRep) || idRep <= 0) continue;
+    if (!Number.isFinite(cant) || cant <= 0) continue;
+
+    const precioPasado = item?.precio_unitario !== undefined && item?.precio_unitario !== ''
+      ? Math.max(0, Math.round(Number(item.precio_unitario) || 0))
+      : null;
+
+    if (mapaDeseado.has(idRep)) {
+      const prev = mapaDeseado.get(idRep);
+      mapaDeseado.set(idRep, {
+        ...prev,
+        cantidad: prev.cantidad + Math.round(cant),
+        precio_unitario: precioPasado !== null ? precioPasado : prev.precio_unitario
+      });
+    } else {
+      mapaDeseado.set(idRep, {
+        id_repuesto: idRep,
+        cantidad: Math.round(cant),
+        precio_unitario: precioPasado
+      });
+    }
+  }
+
+  const idsDeseados = Array.from(mapaDeseado.keys());
+  const repsInfoMap = new Map();
+
+  if (idsDeseados.length > 0) {
+    const colsSelect = tienePrecioCol
+      ? 'id_repuesto, codigo, nombre, stock_actual, stock_minimo, precio_unitario'
+      : 'id_repuesto, codigo, nombre, stock_actual, stock_minimo';
+    const repsRes = await client.query(
+      `SELECT ${colsSelect}
+       FROM repuesto
+       WHERE id_taller = $1 AND id_repuesto = ANY($2::int[])`,
+      [idTaller, idsDeseados]
+    );
+    for (const r of repsRes.rows) {
+      repsInfoMap.set(Number(r.id_repuesto), {
+        id_repuesto: Number(r.id_repuesto),
+        codigo: r.codigo,
+        nombre: r.nombre,
+        stock_actual: Number(r.stock_actual) || 0,
+        stock_minimo: Number(r.stock_minimo) || 0,
+        precio_unitario: tienePrecioCol ? (Number(r.precio_unitario) || 0) : 0
+      });
+    }
+  }
+
+  // Validar disponibilidad antes de modificar stock
+  for (const [idRep, deseado] of mapaDeseado.entries()) {
+    const repInfo = repsInfoMap.get(idRep);
+    if (!repInfo) {
+      const err = new Error('Uno de los repuestos seleccionados no pertenece a este taller o no existe');
+      err.statusCode = 400;
+      throw err;
+    }
+    const cantActual = mapaActual.get(idRep)?.cantidad || 0;
+    const deltaConsumo = deseado.cantidad - cantActual; // > 0 descuenta stock, < 0 devuelve stock
+    if (deltaConsumo > 0 && repInfo.stock_actual < deltaConsumo) {
+      const err = new Error(
+        `Stock insuficiente para "${repInfo.nombre}" (disponible: ${repInfo.stock_actual}, solicitado adicional: ${deltaConsumo})`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  // Devolver stock de repuestos eliminados de la OT
+  for (const [idRep, prev] of mapaActual.entries()) {
+    if (!mapaDeseado.has(idRep) && prev.cantidad > 0) {
+      const repRes = await client.query(
+        'SELECT id_repuesto, stock_actual, stock_minimo FROM repuesto WHERE id_repuesto = $1 AND id_taller = $2',
+        [idRep, idTaller]
+      );
+      if (repRes.rows.length > 0) {
+        const rep = repRes.rows[0];
+        const anterior = Number(rep.stock_actual) || 0;
+        const nuevo = anterior + prev.cantidad;
+        await client.query(
+          'UPDATE repuesto SET stock_actual = $1 WHERE id_repuesto = $2 AND id_taller = $3',
+          [nuevo, idRep, idTaller]
+        );
+        await registrarMovimientoStock(client, {
+          idRepuesto: idRep,
+          tipo: 'Entrada',
+          cantidad: prev.cantidad,
+          anterior,
+          nuevo,
+          motivo: `Devolución quitado de OT #${idOt}`,
+          idOt,
+          idUsuario,
+          idTaller
+        });
+      }
+      await client.query('DELETE FROM ot_repuesto WHERE id_ot = $1 AND id_repuesto = $2', [idOt, idRep]);
+    }
+  }
+
+  // Aplicar altas, aumentos o reducciones de cantidad
+  for (const [idRep, deseado] of mapaDeseado.entries()) {
+    const repInfo = repsInfoMap.get(idRep);
+    const prev = mapaActual.get(idRep);
+    const cantActual = prev?.cantidad || 0;
+    const deltaConsumo = deseado.cantidad - cantActual;
+    const precioFinal =
+      deseado.precio_unitario !== null
+        ? deseado.precio_unitario
+        : (prev?.precio_unitario ?? repInfo.precio_unitario ?? 0);
+
+    if (deltaConsumo > 0) {
+      const anterior = repInfo.stock_actual;
+      const nuevo = anterior - deltaConsumo;
+      await client.query(
+        'UPDATE repuesto SET stock_actual = $1 WHERE id_repuesto = $2 AND id_taller = $3',
+        [nuevo, idRep, idTaller]
+      );
+      await registrarMovimientoStock(client, {
+        idRepuesto: idRep,
+        tipo: 'Salida',
+        cantidad: deltaConsumo,
+        anterior,
+        nuevo,
+        motivo: `Consumo OT #${idOt}`,
+        idOt,
+        idUsuario,
+        idTaller
+      });
+      if (nuevo <= repInfo.stock_minimo) {
+        await client.query(
+          `INSERT INTO alerta_stock (id_repuesto, estado, id_taller)
+           VALUES ($1, 'Activa', $2)`,
+          [idRep, idTaller]
+        );
+      }
+    } else if (deltaConsumo < 0) {
+      const devuelto = Math.abs(deltaConsumo);
+      const anterior = repInfo.stock_actual;
+      const nuevo = anterior + devuelto;
+      await client.query(
+        'UPDATE repuesto SET stock_actual = $1 WHERE id_repuesto = $2 AND id_taller = $3',
+        [nuevo, idRep, idTaller]
+      );
+      await registrarMovimientoStock(client, {
+        idRepuesto: idRep,
+        tipo: 'Entrada',
+        cantidad: devuelto,
+        anterior,
+        nuevo,
+        motivo: `Ajuste cantidad OT #${idOt}`,
+        idOt,
+        idUsuario,
+        idTaller
+      });
+    }
+
+    await client.query(
+      `INSERT INTO ot_repuesto (id_ot, id_repuesto, cantidad, precio_unitario, id_taller)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (id_ot, id_repuesto)
+       DO UPDATE SET cantidad = EXCLUDED.cantidad, precio_unitario = EXCLUDED.precio_unitario`,
+      [idOt, idRep, deseado.cantidad, precioFinal, idTaller]
+    );
+  }
+
+  const finalRes = await client.query(
+    `SELECT otr.id_repuesto, otr.cantidad, otr.precio_unitario, r.codigo, r.nombre
+     FROM ot_repuesto otr
+     JOIN repuesto r ON r.id_repuesto = otr.id_repuesto
+     WHERE otr.id_ot = $1 AND r.id_taller = $2
+     ORDER BY r.nombre ASC`,
+    [idOt, idTaller]
+  );
+  return finalRes.rows;
+}
 
 // ==========================================
 // SEGURIDAD Y MIDDLEWARES GLOBALES
@@ -307,6 +635,7 @@ app.get('/api/inventario', async (req, res) => {
         ubi: item.ubicacion || 'Sin ubicación',
         stock,
         min,
+        precio_unitario: Number(item.precio_unitario) || 0,
         estado: esCritico ? 'CRÍTICO' : 'OK',
         bg: esCritico ? '#fee2e2' : '#dcfce3',
         text: esCritico ? '#b91c1c' : '#15803d'
@@ -425,20 +754,17 @@ app.patch('/api/inventario/:sku/stock', async (req, res) => {
       [nuevoStock, sku, req.idTaller]
     );
 
-    await db.query(
-      `INSERT INTO movimiento_inventario (id_repuesto, tipo, cantidad, anterior, nuevo, motivo, id_usuario, id_taller)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [
-        rep.id_repuesto,
-        cambio > 0 ? 'Entrada' : 'Salida',
-        Math.abs(cambio),
-        Number(rep.stock_actual),
-        nuevoStock,
-        cambio > 0 ? 'Ingreso / reposición' : 'Salida / descuento',
-        req.usuario.id_usuario,
-        req.idTaller
-      ]
-    );
+    await registrarMovimientoStock(db, {
+      idRepuesto: rep.id_repuesto,
+      tipo: cambio > 0 ? 'Entrada' : 'Salida',
+      cantidad: Math.abs(cambio),
+      anterior: Number(rep.stock_actual),
+      nuevo: nuevoStock,
+      motivo: cambio > 0 ? 'Ingreso / reposición' : 'Salida / descuento',
+      idOt: null,
+      idUsuario: req.usuario.id_usuario,
+      idTaller: req.idTaller
+    });
 
     if (nuevoStock <= Number(rep.stock_minimo)) {
       await db.query(
@@ -775,7 +1101,42 @@ app.get('/api/ordenes', async (req, res) => {
          o.id_mecanico,
          m.nombre AS nombre_mecanico,
          v.patente,
-         c.nombre_razon_social AS nombre_cliente
+         c.nombre_razon_social AS nombre_cliente,
+         COALESCE(
+           (
+             SELECT json_agg(
+               json_build_object(
+                 'id_mecanico', om.id_mecanico,
+                 'nombre', mec.nombre,
+                 'rol_asignado', om.rol_asignado,
+                 'fecha_asignacion', om.fecha_asignacion
+               )
+               ORDER BY CASE WHEN om.rol_asignado = 'Principal' THEN 0 ELSE 1 END, mec.nombre ASC
+             )
+             FROM ot_mecanico om
+             JOIN mecanico mec ON mec.id_mecanico = om.id_mecanico AND mec.id_taller = o.id_taller
+             WHERE om.id_ot = o.id_ot
+           ),
+           '[]'::json
+         ) AS mecanicos,
+         COALESCE(
+           (
+             SELECT json_agg(
+               json_build_object(
+                 'id_repuesto', otr.id_repuesto,
+                 'codigo', rep.codigo,
+                 'nombre', rep.nombre,
+                 'cantidad', otr.cantidad,
+                 'precio_unitario', otr.precio_unitario
+               )
+               ORDER BY rep.nombre ASC
+             )
+             FROM ot_repuesto otr
+             JOIN repuesto rep ON rep.id_repuesto = otr.id_repuesto AND rep.id_taller = o.id_taller
+             WHERE otr.id_ot = o.id_ot
+           ),
+           '[]'::json
+         ) AS repuestos
        FROM orden_trabajo o
        JOIN vehiculo v ON o.id_vehiculo = v.id_vehiculo
        LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
@@ -784,7 +1145,20 @@ app.get('/api/ordenes', async (req, res) => {
        ORDER BY o.id_ot DESC`,
       [req.idTaller]
     );
-    res.json(result.rows);
+
+    const ordenes = result.rows.map((row) => {
+      const listaMecanicos = Array.isArray(row.mecanicos) ? row.mecanicos : [];
+      const nombres = listaMecanicos.map((item) => item.nombre).filter(Boolean);
+      const listaRepuestos = Array.isArray(row.repuestos) ? row.repuestos : [];
+      return {
+        ...row,
+        mecanicos: listaMecanicos,
+        nombres_mecanicos: nombres.length > 0 ? nombres.join(', ') : (row.nombre_mecanico || ''),
+        repuestos: listaRepuestos
+      };
+    });
+
+    res.json(ordenes);
   } catch (error) {
     console.error('Error obteniendo órdenes:', error);
     res.status(500).json({ error: 'Error obteniendo órdenes' });
@@ -796,6 +1170,9 @@ app.post('/api/ordenes', async (req, res) => {
     const {
       id_vehiculo,
       id_mecanico,
+      mecanicos,
+      ids_mecanicos,
+      repuestos,
       creado_por,
       descripcion_falla,
       diagnostico,
@@ -803,6 +1180,18 @@ app.post('/api/ordenes', async (req, res) => {
       total_estimado,
       estado
     } = req.body;
+
+    if (!id_vehiculo) {
+      return res.status(400).json({ error: 'Debe seleccionar un vehículo' });
+    }
+
+    const listaCandidata = Array.isArray(mecanicos)
+      ? mecanicos.map((item) => Number(item?.id_mecanico ?? item)).filter((n) => Number.isInteger(n) && n > 0)
+      : Array.isArray(ids_mecanicos)
+        ? ids_mecanicos.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)
+        : [];
+
+    const mecanicoPrincipal = id_mecanico || listaCandidata[0] || null;
 
     const result = await db.query(
       `INSERT INTO orden_trabajo (
@@ -813,7 +1202,7 @@ app.post('/api/ordenes', async (req, res) => {
        RETURNING *, id_ot AS id_orden`,
       [
         id_vehiculo,
-        id_mecanico || null,
+        mecanicoPrincipal,
         creado_por || req.usuario.id_usuario || null,
         descripcion_falla || diagnostico || '',
         plazo_responsabilidad || null,
@@ -822,7 +1211,54 @@ app.post('/api/ordenes', async (req, res) => {
         req.idTaller
       ]
     );
-    res.status(201).json({ mensaje: 'Orden creada exitosamente', data: result.rows[0] });
+
+    const ordenCreada = result.rows[0];
+    let asignadosMecanicos = [];
+    let asignadosRepuestos = [];
+
+    try {
+      asignadosMecanicos = (await sincronizarMecanicosOt(db, req.idTaller, ordenCreada.id_ot, {
+        ...req.body,
+        id_mecanico: mecanicoPrincipal
+      })) || [];
+
+      asignadosRepuestos = (await sincronizarRepuestosOt(
+        db,
+        req.idTaller,
+        ordenCreada.id_ot,
+        req.usuario.id_usuario,
+        { repuestos }
+      )) || [];
+    } catch (syncError) {
+      // Revertir stock/filas si falló la validación de repuestos y eliminar la OT recién creada
+      await sincronizarRepuestosOt(
+        db,
+        req.idTaller,
+        ordenCreada.id_ot,
+        req.usuario.id_usuario,
+        {},
+        { devolverTodo: true }
+      ).catch(() => {});
+      await db.query('DELETE FROM ot_mecanico WHERE id_ot = $1', [ordenCreada.id_ot]).catch(() => {});
+      await db.query('DELETE FROM orden_trabajo WHERE id_ot = $1 AND id_taller = $2', [
+        ordenCreada.id_ot,
+        req.idTaller
+      ]).catch(() => {});
+
+      if (syncError.statusCode) {
+        return res.status(syncError.statusCode).json({ error: syncError.message });
+      }
+      throw syncError;
+    }
+
+    res.status(201).json({
+      mensaje: 'Orden creada exitosamente',
+      data: {
+        ...ordenCreada,
+        mecanicos: asignadosMecanicos,
+        repuestos: asignadosRepuestos
+      }
+    });
   } catch (error) {
     console.error('Error al guardar orden:', error);
     res.status(500).json({ error: 'Error al guardar orden' });
@@ -838,10 +1274,50 @@ app.put('/api/ordenes/:id', async (req, res) => {
       estado,
       total_estimado,
       id_mecanico,
+      mecanicos,
+      ids_mecanicos,
+      repuestos,
       fecha_cierre,
       fecha_entrega,
       plazo_responsabilidad
     } = req.body;
+
+    const existeRes = await db.query(
+      'SELECT id_ot FROM orden_trabajo WHERE id_ot = $1 AND id_taller = $2',
+      [id, req.idTaller]
+    );
+    if (existeRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Orden de trabajo no encontrada' });
+    }
+
+    let asignadosRepuestos = [];
+    if (Array.isArray(repuestos)) {
+      try {
+        asignadosRepuestos = (await sincronizarRepuestosOt(
+          db,
+          req.idTaller,
+          Number(id),
+          req.usuario.id_usuario,
+          { repuestos }
+        )) || [];
+      } catch (repError) {
+        if (repError.statusCode) {
+          return res.status(repError.statusCode).json({ error: repError.message });
+        }
+        throw repError;
+      }
+    }
+
+    const tieneListaMecanicos = Array.isArray(mecanicos) || Array.isArray(ids_mecanicos);
+    const listaCandidata = Array.isArray(mecanicos)
+      ? mecanicos.map((item) => Number(item?.id_mecanico ?? item)).filter((n) => Number.isInteger(n) && n > 0)
+      : Array.isArray(ids_mecanicos)
+        ? ids_mecanicos.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)
+        : [];
+
+    const mecanicoPrincipal = tieneListaMecanicos
+      ? (listaCandidata[0] || null)
+      : (id_mecanico || null);
 
     const result = await db.query(
       `UPDATE orden_trabajo
@@ -858,7 +1334,7 @@ app.put('/api/ordenes/:id', async (req, res) => {
         descripcion_falla ?? diagnostico ?? '',
         estado,
         total_estimado ?? 0,
-        id_mecanico || null,
+        mecanicoPrincipal,
         fecha_cierre || null,
         fecha_entrega || null,
         plazo_responsabilidad || null,
@@ -867,27 +1343,145 @@ app.put('/api/ordenes/:id', async (req, res) => {
       ]
     );
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Orden de trabajo no encontrada' });
-    }
-    res.json({ mensaje: 'Orden de trabajo actualizada correctamente', data: result.rows[0] });
+    const ordenActualizada = result.rows[0];
+    const asignadosMecanicos = (await sincronizarMecanicosOt(db, req.idTaller, ordenActualizada.id_ot, {
+      ...req.body,
+      id_mecanico: mecanicoPrincipal
+    })) || [];
+
+    res.json({
+      mensaje: 'Orden de trabajo actualizada correctamente',
+      data: {
+        ...ordenActualizada,
+        mecanicos: asignadosMecanicos,
+        repuestos: asignadosRepuestos
+      }
+    });
   } catch (error) {
     console.error('Error actualizando orden:', error);
     res.status(500).json({ error: 'Error interno al actualizar la orden' });
   }
 });
 
+app.patch('/api/ordenes/:id/repuestos', async (req, res) => {
+  try {
+    const idOt = Number(req.params.id);
+    if (!Number.isInteger(idOt) || idOt <= 0) {
+      return res.status(400).json({ error: 'ID de orden inválido' });
+    }
+
+    const ordenRes = await db.query(
+      `SELECT o.id_ot, o.estado, v.patente
+       FROM orden_trabajo o
+       JOIN vehiculo v ON v.id_vehiculo = o.id_vehiculo
+       WHERE o.id_ot = $1 AND o.id_taller = $2`,
+      [idOt, req.idTaller]
+    );
+
+    if (ordenRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Orden de trabajo no encontrada' });
+    }
+
+    let listaObjetivo = Array.isArray(req.body.repuestos) ? req.body.repuestos : null;
+
+    // Soporte para acción puntual: { accion: 'agregar' | 'quitar', id_repuesto, cantidad }
+    if (!listaObjetivo && req.body.id_repuesto) {
+      const idRep = Number(req.body.id_repuesto);
+      const cant = Math.max(1, Math.round(Number(req.body.cantidad) || 1));
+      const accion = String(req.body.accion || 'agregar').toLowerCase();
+
+      const actualesRes = await db.query(
+        'SELECT id_repuesto, cantidad, precio_unitario FROM ot_repuesto WHERE id_ot = $1',
+        [idOt]
+      );
+      const mapa = new Map(
+        actualesRes.rows.map((r) => [
+          Number(r.id_repuesto),
+          {
+            id_repuesto: Number(r.id_repuesto),
+            cantidad: Number(r.cantidad) || 0,
+            precio_unitario: Number(r.precio_unitario) || 0
+          }
+        ])
+      );
+
+      if (accion === 'quitar' || accion === 'restar') {
+        if (mapa.has(idRep)) {
+          const prev = mapa.get(idRep);
+          const nuevaCant = prev.cantidad - cant;
+          if (nuevaCant <= 0) {
+            mapa.delete(idRep);
+          } else {
+            mapa.set(idRep, { ...prev, cantidad: nuevaCant });
+          }
+        }
+      } else {
+        const prev = mapa.get(idRep);
+        mapa.set(idRep, {
+          id_repuesto: idRep,
+          cantidad: (prev?.cantidad || 0) + cant,
+          precio_unitario:
+            req.body.precio_unitario !== undefined
+              ? Math.max(0, Math.round(Number(req.body.precio_unitario) || 0))
+              : prev?.precio_unitario
+        });
+      }
+
+      listaObjetivo = Array.from(mapa.values());
+    }
+
+    if (!Array.isArray(listaObjetivo)) {
+      return res.status(400).json({ error: 'Debe enviar repuestos o id_repuesto' });
+    }
+
+    const repuestosActualizados = await sincronizarRepuestosOt(
+      db,
+      req.idTaller,
+      idOt,
+      req.usuario.id_usuario,
+      { repuestos: listaObjetivo }
+    );
+
+    res.json({
+      mensaje: `Repuestos actualizados en OT #${idOt}`,
+      id_orden: idOt,
+      repuestos: repuestosActualizados
+    });
+  } catch (error) {
+    console.error('Error actualizando repuestos de la OT:', error);
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
+    res.status(500).json({ error: 'Error interno al actualizar repuestos de la orden' });
+  }
+});
+
 app.delete('/api/ordenes/:id', soloAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const result = await db.query(
-      'DELETE FROM orden_trabajo WHERE id_ot = $1 AND id_taller = $2 RETURNING id_ot',
+    const existeRes = await db.query(
+      'SELECT id_ot FROM orden_trabajo WHERE id_ot = $1 AND id_taller = $2',
       [id, req.idTaller]
     );
-    if (result.rows.length === 0) {
+    if (existeRes.rows.length === 0) {
       return res.status(404).json({ error: 'Orden de trabajo no encontrada' });
     }
-    res.json({ mensaje: 'Orden eliminada correctamente' });
+
+    await sincronizarRepuestosOt(
+      db,
+      req.idTaller,
+      Number(id),
+      req.usuario.id_usuario,
+      {},
+      { devolverTodo: true }
+    );
+
+    await db.query(
+      'DELETE FROM orden_trabajo WHERE id_ot = $1 AND id_taller = $2',
+      [id, req.idTaller]
+    );
+
+    res.json({ mensaje: 'Orden eliminada correctamente y stock repuesto' });
   } catch (error) {
     console.error('Error eliminando orden:', error);
     res.status(500).json({ error: 'Error interno al eliminar la orden' });
@@ -1286,17 +1880,23 @@ app.get('/api/trabajadores/historial-ordenes', soloAdmin, async (req, res) => {
          ot.estado,
          ot.diagnostico,
          ot.total_estimado,
-         COALESCE(om.rol_asignado, 'Principal') AS rol_asignado,
+         COALESCE(
+           om.rol_asignado,
+           CASE WHEN ot.id_mecanico = m.id_mecanico THEN 'Principal' ELSE 'Asignado' END
+         ) AS rol_asignado,
+         om.fecha_asignacion,
          v.patente,
          v.marca,
          v.modelo,
          v.anio,
          COALESCE(c.nombre_razon_social, 'Sin cliente') AS cliente
        FROM mecanico m
-       LEFT JOIN orden_trabajo ot ON ot.id_mecanico = m.id_mecanico AND ot.id_taller = m.id_taller
-       LEFT JOIN ot_mecanico om ON om.id_ot = ot.id_ot AND om.id_mecanico = m.id_mecanico
-       LEFT JOIN vehiculo v ON v.id_vehiculo = ot.id_vehiculo
-       LEFT JOIN cliente c ON c.id_cliente = v.id_cliente
+       LEFT JOIN ot_mecanico om ON om.id_mecanico = m.id_mecanico
+       LEFT JOIN orden_trabajo ot
+         ON ot.id_taller = m.id_taller
+        AND (ot.id_ot = om.id_ot OR ot.id_mecanico = m.id_mecanico)
+       LEFT JOIN vehiculo v ON v.id_vehiculo = ot.id_vehiculo AND v.id_taller = m.id_taller
+       LEFT JOIN cliente c ON c.id_cliente = v.id_cliente AND c.id_taller = m.id_taller
        WHERE m.id_taller = $1
        ORDER BY m.nombre ASC, ot.id_ot DESC NULLS LAST`,
       [req.idTaller]
@@ -1324,6 +1924,7 @@ app.get('/api/trabajadores/historial-ordenes', soloAdmin, async (req, res) => {
           cliente: row.cliente,
           estado: row.estado,
           rol_asignado: row.rol_asignado,
+          fecha_asignacion: row.fecha_asignacion || row.fecha_ingreso,
           fecha_ingreso: row.fecha_ingreso,
           fecha_cierre: row.fecha_cierre,
           fecha_entrega: row.fecha_entrega,
