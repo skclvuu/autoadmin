@@ -12,6 +12,50 @@ const ESTADOS_FILTRO = [
 
 const ROLES_MECANICO = ['Principal', 'Apoyo', 'Diagnóstico', 'Eléctrico']
 
+// --- Flujo de la OT ---------------------------------------------------------
+// Ingresada -> En Proceso -> Terminado   (Pendiente: la OT queda en espera y se retoma)
+// Debe coincidir con TRANSICIONES_OT de server.js (el servidor es quien valida).
+// Las cotizaciones (presupuesto, aprobación, rechazo) se gestionan en su propio módulo.
+const ESTADOS_OT = ['Ingresada', 'Pendiente', 'En Proceso', 'Terminado']
+
+const TRANSICIONES_OT = {
+  'Ingresada': ['Pendiente', 'En Proceso'],
+  'Pendiente': ['En Proceso'],
+  'En Proceso': ['Terminado', 'Pendiente'],
+  'Terminado': ['En Proceso']
+}
+
+// Acciones rápidas de la tabla: el siguiente paso lógico de cada estado, en un clic.
+const ACCIONES_RAPIDAS = {
+  'Ingresada': [{ a: 'En Proceso', label: 'Iniciar reparación', tono: 'primario' }],
+  'Pendiente': [{ a: 'En Proceso', label: 'Iniciar reparación', tono: 'primario' }],
+  'En Proceso': [{ a: 'Terminado', label: 'Marcar terminada', tono: 'ok' }],
+  'Terminado': []
+}
+
+const TONOS_ACCION = {
+  primario: '#2563eb',
+  ok: '#059669'
+}
+
+const PASOS_FLUJO = [
+  { id: 'Ingresada', label: 'Ingreso' },
+  { id: 'En Proceso', label: 'Reparación' },
+  { id: 'Terminado', label: 'Entrega' }
+]
+
+const canonizarEstado = (estado) => {
+  const v = String(estado || '').trim().toLowerCase()
+  return ESTADOS_OT.find((e) => e.toLowerCase() === v) || null
+}
+
+// Estados que se pueden elegir desde el estado actual (el actual siempre se incluye)
+const estadosDisponibles = (actual) => {
+  const clave = canonizarEstado(actual)
+  if (!clave) return actual ? [actual, ...ESTADOS_OT] : ESTADOS_OT
+  return [clave, ...(TRANSICIONES_OT[clave] || [])]
+}
+
 const getIdMec = (m) => m?.id_mecanico ?? m?.id_usuario ?? m?.id
 
 const normalizarMecanicosOrden = (orden) => {
@@ -56,6 +100,37 @@ const normalizarRepuestosOrden = (orden) => {
     .filter(Boolean)
 }
 
+// --- Cálculo de presupuesto -------------------------------------------------
+// Total de la OT = subtotal de repuestos + mano de obra.
+// Se recalcula siempre desde los datos actuales; nunca se tipea a mano.
+const aEntero = (valor) => {
+  const n = parseInt(String(valor ?? '').replace(/\D/g, ''), 10)
+  return Number.isFinite(n) ? n : 0
+}
+
+const calcularSubtotalRepuestos = (repuestos) => {
+  if (!Array.isArray(repuestos)) return 0
+  return repuestos.reduce(
+    (acc, r) => acc + (Number(r?.cantidad) || 0) * (Number(r?.precio_unitario) || 0),
+    0
+  )
+}
+
+const calcularTotalOT = (repuestos, manoObra) =>
+  calcularSubtotalRepuestos(repuestos) + aEntero(manoObra)
+
+// Para OTs antiguas que solo tienen total_estimado: la mano de obra se deduce
+// como lo que el total guardado tenía por sobre los repuestos (nunca negativa).
+const obtenerManoObraOrden = (orden, repuestosNormalizados) => {
+  if (orden?.mano_obra !== undefined && orden?.mano_obra !== null && orden?.mano_obra !== '') {
+    return String(Math.round(Number(orden.mano_obra) || 0))
+  }
+  const deducida = Math.round(
+    (Number(orden?.total_estimado) || 0) - calcularSubtotalRepuestos(repuestosNormalizados)
+  )
+  return String(Math.max(0, deducida))
+}
+
 export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
   const [ordenes, setOrdenes] = useState([])
   const [vehiculos, setVehiculos] = useState([])
@@ -72,9 +147,10 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
     mecanicos: [],
     repuesto_draft: '',
     cantidad_draft: '1',
+    precio_draft: '',
     repuestos: [],
     descripcion_falla: '',
-    total_estimado: ''
+    mano_obra: ''
   })
 
   // Buscador rápido de orden para abrir la ventana modal y gestionar repuestos/OT
@@ -84,10 +160,12 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
   // Modal de edición de orden
   const [ordenModal, setOrdenModal] = useState(null)
   const [guardandoModal, setGuardandoModal] = useState(false)
+  const [cambiandoEstadoId, setCambiandoEstadoId] = useState(null)
   const [errorModal, setErrorModal] = useState('')
   const [datosEditados, setDatosEditados] = useState({
     estado: '',
-    total_estimado: '',
+    diagnostico_tecnico: '',
+    mano_obra: '',
     descripcion_falla: '',
     id_mecanico: '',
     mecanico_draft: '',
@@ -95,6 +173,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
     mecanicos: [],
     repuesto_draft: '',
     cantidad_draft: '1',
+    precio_draft: '',
     repuestos: []
   })
 
@@ -162,7 +241,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
   const manejarCambio = (e) => {
     const { name, value } = e.target
     let valorLimpio = value
-    if (name === 'total_estimado' || name === 'cantidad_draft') {
+    if (name === 'mano_obra' || name === 'cantidad_draft' || name === 'precio_draft') {
       valorLimpio = value.replace(/\D/g, '')
     }
     setFormulario((prev) => ({ ...prev, [name]: valorLimpio }))
@@ -171,7 +250,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
   const manejarCambioEdicion = (e) => {
     const { name, value } = e.target
     let valorLimpio = value
-    if (name === 'total_estimado' || name === 'cantidad_draft') {
+    if (name === 'mano_obra' || name === 'cantidad_draft' || name === 'precio_draft') {
       valorLimpio = value.replace(/\D/g, '')
     }
     setDatosEditados((prev) => ({ ...prev, [name]: valorLimpio }))
@@ -230,18 +309,25 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
     })
   }
 
-  const agregarRepuestoALista = (listaActual, idRep, cantDraft) => {
+  const agregarRepuestoALista = (listaActual, idRep, cantDraft, precioDraft) => {
     const idNum = Number(idRep)
     const cantNum = Math.max(1, parseInt(cantDraft || '1', 10) || 1)
     if (!Number.isInteger(idNum) || idNum <= 0) return listaActual
 
     const repObj = inventario.find((r) => Number(r.id_repuesto) === idNum)
     const existe = listaActual.some((item) => Number(item.id_repuesto) === idNum)
+    const hayPrecio = String(precioDraft ?? '').trim() !== ''
+    const precioNuevo = aEntero(precioDraft)
 
     if (existe) {
       return listaActual.map((item) =>
         Number(item.id_repuesto) === idNum
-          ? { ...item, cantidad: Number(item.cantidad) + cantNum }
+          ? {
+              ...item,
+              cantidad: Number(item.cantidad) + cantNum,
+              // si se escribió un precio, reemplaza al anterior; si no, se conserva
+              precio_unitario: hayPrecio ? precioNuevo : item.precio_unitario
+            }
           : item
       )
     }
@@ -251,7 +337,8 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
       {
         id_repuesto: idNum,
         cantidad: cantNum,
-        precio_unitario: Number(repObj?.precio_unitario) || 0,
+        // El inventario no maneja precios: el precio se define en cada OT
+        precio_unitario: hayPrecio ? precioNuevo : 0,
         nombre: repObj?.nombre || '',
         codigo: repObj?.sku || ''
       }
@@ -269,16 +356,24 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
     )
   }
 
+  const cambiarPrecioRepuestoEnLista = (listaActual, idRep, nuevoPrecio) => {
+    const precio = aEntero(nuevoPrecio)
+    return listaActual.map((item) =>
+      Number(item.id_repuesto) === Number(idRep) ? { ...item, precio_unitario: precio } : item
+    )
+  }
+
   const agregarRepuestoFormulario = () => {
     setMensajeError('')
     setFormulario((prev) => {
-      const nuevaLista = agregarRepuestoALista(prev.repuestos, prev.repuesto_draft, prev.cantidad_draft)
+      const nuevaLista = agregarRepuestoALista(prev.repuestos, prev.repuesto_draft, prev.cantidad_draft, prev.precio_draft)
       if (nuevaLista === prev.repuestos) return prev
       return {
         ...prev,
         repuestos: nuevaLista,
         repuesto_draft: '',
-        cantidad_draft: '1'
+        cantidad_draft: '1',
+        precio_draft: ''
       }
     })
   }
@@ -286,13 +381,14 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
   const agregarRepuestoEdicion = () => {
     setErrorModal('')
     setDatosEditados((prev) => {
-      const nuevaLista = agregarRepuestoALista(prev.repuestos, prev.repuesto_draft, prev.cantidad_draft)
+      const nuevaLista = agregarRepuestoALista(prev.repuestos, prev.repuesto_draft, prev.cantidad_draft, prev.precio_draft)
       if (nuevaLista === prev.repuestos) return prev
       return {
         ...prev,
         repuestos: nuevaLista,
         repuesto_draft: '',
-        cantidad_draft: '1'
+        cantidad_draft: '1',
+        precio_draft: ''
       }
     })
   }
@@ -336,7 +432,9 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
         precio_unitario: r.precio_unitario || 0
       })),
       descripcion_falla: formulario.descripcion_falla,
-      total_estimado: formulario.total_estimado
+      estado: 'Ingresada',
+      mano_obra: aEntero(formulario.mano_obra),
+      total_estimado: calcularTotalOT(formulario.repuestos, formulario.mano_obra)
     }
 
     try {
@@ -357,9 +455,10 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
         mecanicos: [],
         repuesto_draft: '',
         cantidad_draft: '1',
+        precio_draft: '',
         repuestos: [],
         descripcion_falla: '',
-        total_estimado: ''
+        mano_obra: ''
       })
       setMensajeExito('Orden de trabajo creada correctamente')
       cargarDatos()
@@ -369,7 +468,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
     }
   }
 
-  const abrirModalEdicion = (orden) => {
+  const abrirModalEdicion = (orden, estadoInicial) => {
     setMensajeError('')
     setMensajeExito('')
     setErrorModal('')
@@ -377,8 +476,9 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
     const listaRep = normalizarRepuestosOrden(orden)
     setOrdenModal(orden)
     setDatosEditados({
-      estado: orden.estado || 'Pendiente',
-      total_estimado: orden.total_estimado ? String(Math.round(Number(orden.total_estimado))) : '',
+      estado: estadoInicial || canonizarEstado(orden.estado) || orden.estado || 'Pendiente',
+      diagnostico_tecnico: orden.diagnostico_tecnico || '',
+      mano_obra: obtenerManoObraOrden(orden, listaRep),
       descripcion_falla: orden.descripcion_falla || '',
       id_mecanico: orden.id_mecanico || listaMec[0]?.id_mecanico || '',
       mecanico_draft: '',
@@ -386,6 +486,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
       mecanicos: listaMec,
       repuesto_draft: '',
       cantidad_draft: '1',
+      precio_draft: '',
       repuestos: listaRep
     })
   }
@@ -414,7 +515,9 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
 
     const payload = {
       estado: datosEditados.estado,
-      total_estimado: datosEditados.total_estimado,
+      diagnostico_tecnico: datosEditados.diagnostico_tecnico,
+      mano_obra: aEntero(datosEditados.mano_obra),
+      total_estimado: calcularTotalOT(datosEditados.repuestos, datosEditados.mano_obra),
       descripcion_falla: datosEditados.descripcion_falla,
       id_mecanico: listaFinal[0]?.id_mecanico || null,
       mecanicos: listaFinal,
@@ -447,6 +550,52 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
       setErrorModal('Error de red al actualizar la orden')
     } finally {
       setGuardandoModal(false)
+    }
+  }
+
+  // Cambia el estado desde la tabla sin abrir el modal. Reenvía los datos actuales
+  // de la OT (como el modal) para no pisar nada; el servidor valida la transición.
+  const cambiarEstadoRapido = async (orden, accion) => {
+    if (accion.confirmar && !window.confirm(`¿${accion.label} la orden #${orden.id_orden}?`)) return
+
+    setMensajeError('')
+    setMensajeExito('')
+    const listaMec = normalizarMecanicosOrden(orden)
+    const listaRep = normalizarRepuestosOrden(orden)
+    const manoObra = obtenerManoObraOrden(orden, listaRep)
+
+    setCambiandoEstadoId(orden.id_orden)
+    try {
+      const respuesta = await fetch(`/api/ordenes/${orden.id_orden}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          estado: accion.a,
+          diagnostico_tecnico: orden.diagnostico_tecnico || '',
+          mano_obra: aEntero(manoObra),
+          total_estimado: calcularTotalOT(listaRep, manoObra),
+          descripcion_falla: orden.descripcion_falla || '',
+          id_mecanico: listaMec[0]?.id_mecanico || null,
+          mecanicos: listaMec,
+          repuestos: listaRep.map((r) => ({
+            id_repuesto: r.id_repuesto,
+            cantidad: r.cantidad,
+            precio_unitario: r.precio_unitario || 0
+          }))
+        })
+      })
+      const data = await respuesta.json().catch(() => ({}))
+      if (!respuesta.ok) {
+        setMensajeError(data.error || `No se pudo cambiar la orden #${orden.id_orden} a ${accion.a}`)
+      } else {
+        setMensajeExito(`Orden #${orden.id_orden} ahora está en "${accion.a}"`)
+        await cargarDatos()
+      }
+    } catch (error) {
+      console.error('Error al cambiar estado:', error)
+      setMensajeError('Error de red al cambiar el estado')
+    } finally {
+      setCambiandoEstadoId(null)
     }
   }
 
@@ -575,6 +724,54 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
     </>
   )
 
+  const renderResumenPresupuesto = (repuestos, manoObra) => {
+    const subtotal = calcularSubtotalRepuestos(repuestos)
+    const mano = aEntero(manoObra)
+    const total = subtotal + mano
+    const sinPrecio = Array.isArray(repuestos)
+      ? repuestos.filter((r) => !(Number(r?.precio_unitario) > 0)).length
+      : 0
+    const fila = { display: 'flex', justifyContent: 'space-between', fontSize: '13px', padding: '3px 0' }
+
+    return (
+      <div
+        style={{
+          padding: '14px 16px',
+          borderRadius: '10px',
+          border: '1px solid var(--border-color)',
+          backgroundColor: 'rgba(37, 99, 235, 0.06)'
+        }}
+      >
+        <div style={fila}>
+          <span style={{ color: 'var(--text-muted)' }}>Repuestos ({Array.isArray(repuestos) ? repuestos.length : 0})</span>
+          <span>{formatearDinero(subtotal)}</span>
+        </div>
+        {sinPrecio > 0 && (
+          <div style={{ fontSize: '12px', color: '#b45309', padding: '2px 0 4px 0' }}>
+            {sinPrecio} {sinPrecio === 1 ? 'repuesto sin precio' : 'repuestos sin precio'}: no suma{sinPrecio === 1 ? '' : 'n'} al total.
+          </div>
+        )}
+        <div style={fila}>
+          <span style={{ color: 'var(--text-muted)' }}>Mano de obra</span>
+          <span>{formatearDinero(mano)}</span>
+        </div>
+        <div
+          style={{
+            ...fila,
+            marginTop: '6px',
+            paddingTop: '8px',
+            borderTop: '1px solid var(--border-color)',
+            fontSize: '15px',
+            fontWeight: '700'
+          }}
+        >
+          <span>Total presupuesto</span>
+          <span>{formatearDinero(total)}</span>
+        </div>
+      </div>
+    )
+  }
+
   const renderChipsMecanicos = (lista, onCambiarRol, onQuitar) => {
     if (!Array.isArray(lista) || lista.length === 0) return null
 
@@ -635,57 +832,95 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
     )
   }
 
-  const renderChipsRepuestos = (lista, onCambiarCant, onQuitar, disabled = false) => {
+  const renderListaRepuestos = (lista, onCambiarCant, onCambiarPrecio, onQuitar, disabled = false) => {
     if (!Array.isArray(lista) || lista.length === 0) return null
 
+    const columnas = 'minmax(0, 1fr) 62px 104px 92px 22px'
+    const cabecera = { fontSize: '11px', fontWeight: '600', color: 'var(--text-muted)' }
+    const campo = {
+      width: '100%',
+      boxSizing: 'border-box',
+      border: '1px solid var(--border-color)',
+      borderRadius: '4px',
+      padding: '4px 6px',
+      fontSize: '12px',
+      backgroundColor: 'var(--bg-card)',
+      color: 'var(--text-main)'
+    }
+
     return (
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '10px' }}>
+      <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: columnas, gap: '8px', padding: '0 10px' }}>
+          <span style={cabecera}>Repuesto</span>
+          <span style={cabecera}>Cant.</span>
+          <span style={cabecera}>Precio unit.</span>
+          <span style={{ ...cabecera, textAlign: 'right' }}>Subtotal</span>
+          <span />
+        </div>
+
         {lista.map((item) => {
           const repObj = inventario.find((r) => Number(r.id_repuesto) === Number(item.id_repuesto))
           const labelRep = item.nombre || repObj?.nombre || `Repuesto #${item.id_repuesto}`
+          const precio = Number(item.precio_unitario) || 0
+          const sinPrecio = precio <= 0
+
           return (
             <div
               key={item.id_repuesto}
               style={{
-                display: 'inline-flex',
+                display: 'grid',
+                gridTemplateColumns: columnas,
+                gap: '8px',
                 alignItems: 'center',
-                gap: '6px',
-                padding: '5px 10px',
-                borderRadius: '999px',
+                padding: '6px 10px',
+                borderRadius: '8px',
                 border: '1px solid var(--border-color)',
-                backgroundColor: 'rgba(16, 185, 129, 0.1)',
-                fontSize: '12px'
+                backgroundColor: 'rgba(16, 185, 129, 0.08)'
               }}
             >
-              <strong>{labelRep}</strong>
+              <div
+                title={labelRep}
+                style={{ minWidth: 0, fontSize: '13px', fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              >
+                {labelRep}
+              </div>
+
               <input
                 type="number"
                 min="1"
                 disabled={disabled}
                 value={item.cantidad}
                 onChange={(e) => onCambiarCant(item.id_repuesto, e.target.value)}
-                style={{
-                  width: '54px',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '4px',
-                  padding: '2px 5px',
-                  fontSize: '11px',
-                  backgroundColor: 'var(--bg-card)',
-                  color: 'var(--text-main)'
-                }}
+                style={campo}
               />
+
+              <input
+                type="text"
+                inputMode="numeric"
+                disabled={disabled}
+                value={precio > 0 ? String(precio) : ''}
+                placeholder="Sin precio"
+                onChange={(e) => onCambiarPrecio(item.id_repuesto, e.target.value)}
+                style={{ ...campo, borderColor: sinPrecio ? '#f59e0b' : 'var(--border-color)' }}
+              />
+
+              <span style={{ textAlign: 'right', fontSize: '13px', fontWeight: '600' }}>
+                {formatearDinero((Number(item.cantidad) || 0) * precio)}
+              </span>
+
               <button
                 type="button"
                 disabled={disabled}
                 onClick={() => onQuitar(item.id_repuesto)}
+                aria-label={`Quitar ${labelRep}`}
                 style={{
                   border: 'none',
                   background: 'transparent',
                   color: '#ef4444',
                   fontWeight: '700',
                   cursor: disabled ? 'not-allowed' : 'pointer',
-                  padding: '0 2px',
-                  fontSize: '13px'
+                  padding: 0,
+                  fontSize: '15px'
                 }}
               >
                 ×
@@ -693,6 +928,43 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
             </div>
           )
         })}
+      </div>
+    )
+  }
+
+  const renderFlujoEstados = (estado) => {
+    const pendiente = normalizar(estado) === 'pendiente'
+    const indice = pendiente
+      ? 1
+      : PASOS_FLUJO.findIndex((p) => normalizar(p.id) === normalizar(estado))
+
+    return (
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', marginBottom: '18px' }}>
+        {PASOS_FLUJO.map((paso, i) => {
+          const hecho = indice > i
+          const activo = indice === i
+          const colorActivo = pendiente ? '#b91c1c' : '#2563eb'
+          return (
+            <span
+              key={paso.id}
+              aria-current={activo ? 'step' : undefined}
+              style={{
+                padding: '4px 10px',
+                borderRadius: '999px',
+                fontSize: '11px',
+                fontWeight: '700',
+                border: `1px solid ${activo ? colorActivo : 'var(--border-color)'}`,
+                backgroundColor: activo ? colorActivo : hecho ? 'rgba(16, 185, 129, 0.15)' : 'transparent',
+                color: activo ? '#ffffff' : hecho ? '#047857' : 'var(--text-muted)'
+              }}
+            >
+              {hecho ? '✓ ' : ''}{pendiente && activo ? 'Pendiente' : paso.label}
+            </span>
+          )
+        })}
+        {indice === -1 && estado && (
+          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Estado anterior al flujo: {estado}</span>
+        )}
       </div>
     )
   }
@@ -791,46 +1063,73 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
             </div>
           )}
 
-          <form onSubmit={guardarEdicionModal}>
-            {/* Estado y Presupuesto */}
-            <div className="grid-2" style={{ marginBottom: '18px' }}>
-              <div>
-                <label style={{ fontSize: '12px', fontWeight: '700', letterSpacing: '0.04em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                  Estado de la Orden
-                </label>
-                <select
-                  name="estado"
-                  value={datosEditados.estado}
-                  onChange={manejarCambioEdicion}
-                  style={inputStyle}
-                >
-                  <option value="Ingresada">Ingresada</option>
-                  <option value="Pendiente">Pendiente</option>
-                  <option value="En Proceso">En Proceso</option>
-                  <option value="Terminado">Terminado</option>
-                </select>
-              </div>
+          {renderFlujoEstados(ordenModal.estado)}
 
-              <div>
-                <label style={{ fontSize: '12px', fontWeight: '700', letterSpacing: '0.04em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                  Presupuesto Estimado ($)
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  name="total_estimado"
-                  value={datosEditados.total_estimado}
-                  onChange={manejarCambioEdicion}
-                  placeholder="Ej: 50000"
-                  style={inputStyle}
-                />
+          <form onSubmit={guardarEdicionModal}>
+            {/* Cambio de estado: botones visibles en vez de un select */}
+            <div
+              style={{
+                marginBottom: '18px',
+                padding: '14px',
+                borderRadius: '10px',
+                border: '2px solid #2563eb',
+                backgroundColor: 'rgba(37, 99, 235, 0.08)'
+              }}
+            >
+              <div style={{ fontSize: '14px', fontWeight: '700' }}>Estado de la orden</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '10px' }}>
+                {estadosDisponibles(ordenModal.estado).map((est) => {
+                  const esActual = normalizar(est) === normalizar(ordenModal.estado)
+                  const seleccionado = datosEditados.estado === est
+                  const c = obtenerColorEstado(est)
+                  return (
+                    <button
+                      key={est}
+                      type="button"
+                      aria-pressed={seleccionado}
+                      onClick={() => setDatosEditados((prev) => ({ ...prev, estado: est }))}
+                      style={{
+                        padding: '10px 16px',
+                        borderRadius: '8px',
+                        fontSize: '14px',
+                        fontWeight: '700',
+                        cursor: 'pointer',
+                        border: `2px solid ${seleccionado ? c.text : 'var(--border-color)'}`,
+                        backgroundColor: seleccionado ? (esActual ? c.bg : c.text) : 'transparent',
+                        color: seleccionado ? (esActual ? c.text : '#ffffff') : 'var(--text-main)'
+                      }}
+                    >
+                      {esActual ? `${est} (actual)` : est}
+                    </button>
+                  )
+                })}
               </div>
+              {datosEditados.estado !== canonizarEstado(ordenModal.estado) && (
+                <p style={{ margin: '10px 0 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>
+                  El cambio se aplica al guardar.
+                </p>
+              )}
+            </div>
+
+            <div style={{ marginBottom: '18px' }}>
+              <label style={{ fontSize: '12px', fontWeight: '700', letterSpacing: '0.04em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Mano de Obra ($)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                name="mano_obra"
+                value={datosEditados.mano_obra}
+                onChange={manejarCambioEdicion}
+                placeholder="Ej: 30000"
+                style={inputStyle}
+              />
             </div>
 
             {/* Detalle Falla */}
             <div style={{ marginBottom: '20px' }}>
               <label style={{ fontSize: '12px', fontWeight: '700', letterSpacing: '0.04em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Detalle Falla / Diagnóstico
+                Falla reportada por el cliente
               </label>
               <textarea
                 name="descripcion_falla"
@@ -838,6 +1137,21 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                 value={datosEditados.descripcion_falla}
                 onChange={manejarCambioEdicion}
                 required
+                style={{ ...inputStyle, resize: 'vertical' }}
+              />
+            </div>
+
+            {/* Diagnóstico técnico (lo que encuentra el mecánico; base del presupuesto) */}
+            <div style={{ marginBottom: '20px' }}>
+              <label style={{ fontSize: '12px', fontWeight: '700', letterSpacing: '0.04em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Diagnóstico técnico
+              </label>
+              <textarea
+                name="diagnostico_tecnico"
+                rows={3}
+                value={datosEditados.diagnostico_tecnico}
+                onChange={manejarCambioEdicion}
+                placeholder="Qué encontró el mecánico y qué trabajos recomienda..."
                 style={{ ...inputStyle, resize: 'vertical' }}
               />
             </div>
@@ -979,6 +1293,15 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                   placeholder="Cant."
                   style={{ ...inputStyle, width: '74px', flexShrink: 0 }}
                 />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  name="precio_draft"
+                  value={datosEditados.precio_draft}
+                  onChange={manejarCambioEdicion}
+                  placeholder="Precio unit."
+                  style={{ ...inputStyle, width: '104px', flexShrink: 0 }}
+                />
                 <button
                   type="button"
                   onClick={agregarRepuestoEdicion}
@@ -1000,12 +1323,17 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
               </div>
 
               {datosEditados.repuestos.length > 0 ? (
-                renderChipsRepuestos(
+                renderListaRepuestos(
                   datosEditados.repuestos,
                   (idRep, cant) =>
                     setDatosEditados((prev) => ({
                       ...prev,
                       repuestos: cambiarCantidadRepuestoEnLista(prev.repuestos, idRep, cant)
+                    })),
+                  (idRep, precio) =>
+                    setDatosEditados((prev) => ({
+                      ...prev,
+                      repuestos: cambiarPrecioRepuestoEnLista(prev.repuestos, idRep, precio)
                     })),
                   (idRep) =>
                     setDatosEditados((prev) => ({
@@ -1018,6 +1346,11 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                   No hay repuestos cargados en esta orden.
                 </p>
               )}
+            </div>
+
+            {/* Resumen de presupuesto (se recalcula al cambiar repuestos o mano de obra) */}
+            <div style={{ marginBottom: '22px' }}>
+              {renderResumenPresupuesto(datosEditados.repuestos, datosEditados.mano_obra)}
             </div>
 
             {/* Botones de acción */}
@@ -1061,7 +1394,11 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                   cursor: guardandoModal ? 'not-allowed' : 'pointer'
                 }}
               >
-                {guardandoModal ? 'Guardando...' : 'Guardar Cambios'}
+                {guardandoModal
+                  ? 'Guardando...'
+                  : datosEditados.estado !== canonizarEstado(ordenModal.estado)
+                    ? `Guardar y pasar a ${datosEditados.estado}`
+                    : 'Guardar Cambios'}
               </button>
             </div>
           </form>
@@ -1211,7 +1548,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                 <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '22%' }}>Detalle Falla</th>
                 <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Total ($)</th>
                 <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Estado</th>
-                <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '110px' }}>Acciones</th>
+                <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '190px' }}>Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -1250,22 +1587,49 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                         </span>
                       </td>
                       <td style={{ padding: '16px 8px' }}>
-                        <button
-                          type="button"
-                          onClick={() => abrirModalEdicion(orden)}
-                          style={{
-                            backgroundColor: 'transparent',
-                            border: '1px solid var(--border-color)',
-                            color: 'var(--text-main)',
-                            padding: '6px 12px',
-                            borderRadius: '6px',
-                            fontSize: '12px',
-                            cursor: 'pointer',
-                            fontWeight: '500'
-                          }}
-                        >
-                          Editar
-                        </button>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {(ACCIONES_RAPIDAS[canonizarEstado(orden.estado)] || []).map((accion) => {
+                            const ocupado = cambiandoEstadoId === orden.id_orden
+                            return (
+                              <button
+                                key={accion.a}
+                                type="button"
+                                disabled={ocupado}
+                                onClick={() => cambiarEstadoRapido(orden, accion)}
+                                title={`Pasar a "${accion.a}"`}
+                                style={{
+                                  backgroundColor: ocupado ? '#64748b' : TONOS_ACCION[accion.tono],
+                                  border: 'none',
+                                  color: '#ffffff',
+                                  padding: '9px 12px',
+                                  borderRadius: '8px',
+                                  fontSize: '13px',
+                                  fontWeight: '700',
+                                  cursor: ocupado ? 'not-allowed' : 'pointer',
+                                  whiteSpace: 'nowrap'
+                                }}
+                              >
+                                {ocupado ? 'Guardando...' : accion.label}
+                              </button>
+                            )
+                          })}
+                          <button
+                            type="button"
+                            onClick={() => abrirModalEdicion(orden)}
+                            style={{
+                              backgroundColor: 'transparent',
+                              border: '1px solid var(--border-color)',
+                              color: 'var(--text-main)',
+                              padding: '6px 12px',
+                              borderRadius: '6px',
+                              fontSize: '12px',
+                              cursor: 'pointer',
+                              fontWeight: '500'
+                            }}
+                          >
+                            Editar
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -1489,12 +1853,12 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
 
             <div>
               <label style={{ fontSize: '14px', fontWeight: '500' }}>Repuestos Iniciales (opcional)</label>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
                 <select
                   name="repuesto_draft"
                   value={formulario.repuesto_draft}
                   onChange={manejarCambio}
-                  style={{ ...inputStyle, flex: 1 }}
+                  style={{ ...inputStyle, flex: 1, minWidth: '160px' }}
                 >
                   <option value="">Seleccionar repuesto...</option>
                   {inventario.map((rep) => (
@@ -1512,6 +1876,24 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                   onChange={manejarCambio}
                   placeholder="Cant."
                   style={{ ...inputStyle, width: '74px', flexShrink: 0 }}
+                />
+
+                <input
+
+                  type="text"
+
+                  inputMode="numeric"
+
+                  name="precio_draft"
+
+                  value={formulario.precio_draft}
+
+                  onChange={manejarCambio}
+
+                  placeholder="Precio unit."
+
+                  style={{ ...inputStyle, width: '104px', flexShrink: 0 }}
+
                 />
 
                 <button
@@ -1534,12 +1916,17 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                 </button>
               </div>
 
-              {renderChipsRepuestos(
+              {renderListaRepuestos(
                 formulario.repuestos,
                 (idRep, cant) =>
                   setFormulario((prev) => ({
                     ...prev,
                     repuestos: cambiarCantidadRepuestoEnLista(prev.repuestos, idRep, cant)
+                  })),
+                (idRep, precio) =>
+                  setFormulario((prev) => ({
+                    ...prev,
+                    repuestos: cambiarPrecioRepuestoEnLista(prev.repuestos, idRep, precio)
                   })),
                 (idRep) =>
                   setFormulario((prev) => ({
@@ -1563,18 +1950,23 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
             </div>
 
             <div>
-              <label style={{ fontSize: '14px', fontWeight: '500' }}>Presupuesto Estimado</label>
+              <label style={{ fontSize: '14px', fontWeight: '500' }}>Mano de Obra ($)</label>
               <input
                 type="text"
                 inputMode="numeric"
-                name="total_estimado"
-                value={formulario.total_estimado}
+                name="mano_obra"
+                value={formulario.mano_obra}
                 onChange={manejarCambio}
-                placeholder="Ej: 50000"
+                placeholder="Ej: 30000"
                 style={inputStyle}
               />
             </div>
           </div>
+
+          <div style={{ marginBottom: '24px' }}>
+            {renderResumenPresupuesto(formulario.repuestos, formulario.mano_obra)}
+          </div>
+
           <button
             type="submit"
             style={{ backgroundColor: '#2563eb', color: 'white', border: 'none', padding: '10px 24px', borderRadius: '6px', fontWeight: '500', cursor: 'pointer' }}
