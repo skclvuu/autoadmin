@@ -121,6 +121,72 @@ async function registrarMovimientoStock(client, {
   );
 }
 
+// --- Flujo de estados de la OT -----------------------------------------------
+// Ingresada -> En Proceso -> Terminado   (Pendiente: la OT queda en espera y se retoma)
+// Las cotizaciones (presupuesto, aprobación, rechazo) se gestionan en su propio módulo.
+// Debe coincidir con TRANSICIONES_OT de OrdenesTrabajo.jsx.
+const ESTADOS_OT = ['Ingresada', 'Pendiente', 'En Proceso', 'Terminado'];
+
+const TRANSICIONES_OT = {
+  'Ingresada': ['Pendiente', 'En Proceso'],
+  'Pendiente': ['En Proceso'],
+  'En Proceso': ['Terminado', 'Pendiente'],
+  'Terminado': ['En Proceso']   // reapertura
+};
+
+// Devuelve el nombre canónico del estado (ignora mayúsculas/espacios) o null si no existe
+function normalizarEstadoOt(valor) {
+  const v = String(valor ?? '').trim().toLowerCase();
+  return ESTADOS_OT.find((e) => e.toLowerCase() === v) || null;
+}
+
+// Devuelve un mensaje de error si el cambio de estado no está permitido; null si es válido
+function validarCambioEstadoOt(actual, nuevo) {
+  if (actual === nuevo) return null;
+
+  const permitidos = TRANSICIONES_OT[actual];
+  // Estado actual desconocido (datos antiguos, p. ej. "En diagnóstico"): no se bloquea
+  if (permitidos && !permitidos.includes(nuevo)) {
+    return `No se puede pasar de "${actual}" a "${nuevo}". Estados permitidos: ${permitidos.join(', ')}`;
+  }
+  return null;
+}
+
+// --- Presupuesto de la OT ----------------------------------------------------
+// El servidor es la fuente de verdad: total_estimado = mano_obra + SUM(cantidad * precio_unitario).
+const aEnteroNoNegativo = (valor) => {
+  const n = Math.round(Number(String(valor ?? '').replace(/[^\d.-]/g, '')));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+// Recalcula total_estimado de una OT a partir de sus repuestos y su mano_obra.
+// totalReferencia (opcional): para clientes antiguos que solo envían un total; en ese caso
+// la mano de obra se deduce como (total - repuestos), nunca negativa.
+async function recalcularTotalOt(client, idTaller, idOt, { totalReferencia = null } = {}) {
+  const subRes = await client.query(
+    'SELECT COALESCE(SUM(cantidad * precio_unitario), 0) AS subtotal FROM ot_repuesto WHERE id_ot = $1',
+    [idOt]
+  );
+  const subtotal = Number(subRes.rows[0]?.subtotal) || 0;
+
+  if (totalReferencia !== null && totalReferencia !== undefined && totalReferencia !== '') {
+    const manoDeducida = Math.max(0, Math.round((Number(totalReferencia) || 0) - subtotal));
+    await client.query(
+      'UPDATE orden_trabajo SET mano_obra = $1 WHERE id_ot = $2 AND id_taller = $3',
+      [manoDeducida, idOt, idTaller]
+    );
+  }
+
+  const res = await client.query(
+    `UPDATE orden_trabajo
+     SET total_estimado = COALESCE(mano_obra, 0) + $1
+     WHERE id_ot = $2 AND id_taller = $3
+     RETURNING mano_obra, total_estimado`,
+    [subtotal, idOt, idTaller]
+  );
+  return res.rows[0] || null;
+}
+
 async function sincronizarRepuestosOt(client, idTaller, idOt, idUsuario, body, { devolverTodo = false } = {}) {
   const tienePrecioCol = await tieneColumnaPrecioUnitario(client);
 
@@ -1097,6 +1163,10 @@ app.get('/api/ordenes', async (req, res) => {
          o.plazo_responsabilidad,
          o.estado,
          o.total_estimado,
+         o.mano_obra,
+         o.diagnostico_tecnico,
+         o.fecha_presupuesto,
+         o.fecha_aprobacion,
          o.id_vehiculo,
          o.id_mecanico,
          m.nombre AS nombre_mecanico,
@@ -1178,11 +1248,19 @@ app.post('/api/ordenes', async (req, res) => {
       diagnostico,
       plazo_responsabilidad,
       total_estimado,
+      mano_obra,
+      diagnostico_tecnico,
       estado
     } = req.body;
 
     if (!id_vehiculo) {
       return res.status(400).json({ error: 'Debe seleccionar un vehículo' });
+    }
+
+    // Toda OT nueva parte en "Ingresada" salvo que se indique un estado válido
+    const estadoInicial = estado ? normalizarEstadoOt(estado) : 'Ingresada';
+    if (!estadoInicial) {
+      return res.status(400).json({ error: `Estado de orden no válido: "${estado}"` });
     }
 
     const listaCandidata = Array.isArray(mecanicos)
@@ -1196,9 +1274,9 @@ app.post('/api/ordenes', async (req, res) => {
     const result = await db.query(
       `INSERT INTO orden_trabajo (
          id_vehiculo, id_mecanico, creado_por, diagnostico,
-         plazo_responsabilidad, total_estimado, estado, id_taller
+         plazo_responsabilidad, total_estimado, mano_obra, estado, id_taller, diagnostico_tecnico
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING *, id_ot AS id_orden`,
       [
         id_vehiculo,
@@ -1207,12 +1285,15 @@ app.post('/api/ordenes', async (req, res) => {
         descripcion_falla || diagnostico || '',
         plazo_responsabilidad || null,
         total_estimado || 0,
-        estado || 'Pendiente',
-        req.idTaller
+        aEnteroNoNegativo(mano_obra),
+        estadoInicial,
+        req.idTaller,
+        diagnostico_tecnico ? String(diagnostico_tecnico) : null
       ]
     );
 
     const ordenCreada = result.rows[0];
+    let totalesOt = null;
     let asignadosMecanicos = [];
     let asignadosRepuestos = [];
 
@@ -1229,6 +1310,11 @@ app.post('/api/ordenes', async (req, res) => {
         req.usuario.id_usuario,
         { repuestos }
       )) || [];
+
+      // El total lo fija el servidor: repuestos + mano de obra
+      totalesOt = await recalcularTotalOt(db, req.idTaller, ordenCreada.id_ot, {
+        totalReferencia: mano_obra === undefined ? total_estimado : null
+      });
     } catch (syncError) {
       // Revertir stock/filas si falló la validación de repuestos y eliminar la OT recién creada
       await sincronizarRepuestosOt(
@@ -1255,6 +1341,7 @@ app.post('/api/ordenes', async (req, res) => {
       mensaje: 'Orden creada exitosamente',
       data: {
         ...ordenCreada,
+        ...(totalesOt || {}),
         mecanicos: asignadosMecanicos,
         repuestos: asignadosRepuestos
       }
@@ -1273,6 +1360,8 @@ app.put('/api/ordenes/:id', async (req, res) => {
       diagnostico,
       estado,
       total_estimado,
+      mano_obra,
+      diagnostico_tecnico,
       id_mecanico,
       mecanicos,
       ids_mecanicos,
@@ -1283,11 +1372,28 @@ app.put('/api/ordenes/:id', async (req, res) => {
     } = req.body;
 
     const existeRes = await db.query(
-      'SELECT id_ot FROM orden_trabajo WHERE id_ot = $1 AND id_taller = $2',
+      'SELECT id_ot, estado, mano_obra, diagnostico_tecnico FROM orden_trabajo WHERE id_ot = $1 AND id_taller = $2',
       [id, req.idTaller]
     );
     if (existeRes.rows.length === 0) {
       return res.status(404).json({ error: 'Orden de trabajo no encontrada' });
+    }
+
+    // Se valida ANTES de sincronizar repuestos: esa función descuenta stock y no debe
+    // ejecutarse si el cambio de estado es inválido.
+    const ordenActual = existeRes.rows[0];
+    const estadoActual = normalizarEstadoOt(ordenActual.estado) || ordenActual.estado;
+    const estadoNuevo =
+      estado === undefined || estado === null || estado === ''
+        ? estadoActual
+        : normalizarEstadoOt(estado);
+    if (!estadoNuevo) {
+      return res.status(400).json({ error: `Estado de orden no válido: "${estado}"` });
+    }
+
+    const errorFlujo = validarCambioEstadoOt(estadoActual, estadoNuevo);
+    if (errorFlujo) {
+      return res.status(400).json({ error: errorFlujo });
     }
 
     let asignadosRepuestos = [];
@@ -1323,27 +1429,41 @@ app.put('/api/ordenes/:id', async (req, res) => {
       `UPDATE orden_trabajo
        SET diagnostico = $1,
            estado = $2,
-           total_estimado = $3,
+           mano_obra = COALESCE($3, mano_obra),
            id_mecanico = $4,
            fecha_cierre = COALESCE($5, fecha_cierre),
            fecha_entrega = COALESCE($6, fecha_entrega),
-           plazo_responsabilidad = COALESCE($7, plazo_responsabilidad)
+           plazo_responsabilidad = COALESCE($7, plazo_responsabilidad),
+           diagnostico_tecnico = COALESCE($10, diagnostico_tecnico),
+           fecha_presupuesto = CASE
+             WHEN $11::text = 'Presupuesto emitido' AND estado::text <> 'Presupuesto emitido' THEN NOW()
+             ELSE fecha_presupuesto END,
+           fecha_aprobacion = CASE
+             WHEN $11::text = 'Aprobado' AND estado::text <> 'Aprobado' THEN NOW()
+             ELSE fecha_aprobacion END
        WHERE id_ot = $8 AND id_taller = $9
        RETURNING *, id_ot AS id_orden`,
       [
         descripcion_falla ?? diagnostico ?? '',
-        estado,
-        total_estimado ?? 0,
+        estadoNuevo,
+        mano_obra !== undefined && mano_obra !== '' ? aEnteroNoNegativo(mano_obra) : null,
         mecanicoPrincipal,
         fecha_cierre || null,
         fecha_entrega || null,
         plazo_responsabilidad || null,
         id,
-        req.idTaller
+        req.idTaller,
+        diagnostico_tecnico !== undefined ? String(diagnostico_tecnico) : null,
+        estadoNuevo
       ]
     );
 
     const ordenActualizada = result.rows[0];
+
+    // El total lo fija el servidor: repuestos (ya sincronizados) + mano de obra
+    const totalesOt = await recalcularTotalOt(db, req.idTaller, ordenActualizada.id_ot, {
+      totalReferencia: mano_obra === undefined ? total_estimado : null
+    });
     const asignadosMecanicos = (await sincronizarMecanicosOt(db, req.idTaller, ordenActualizada.id_ot, {
       ...req.body,
       id_mecanico: mecanicoPrincipal
@@ -1353,6 +1473,7 @@ app.put('/api/ordenes/:id', async (req, res) => {
       mensaje: 'Orden de trabajo actualizada correctamente',
       data: {
         ...ordenActualizada,
+        ...(totalesOt || {}),
         mecanicos: asignadosMecanicos,
         repuestos: asignadosRepuestos
       }
@@ -1442,10 +1563,14 @@ app.patch('/api/ordenes/:id/repuestos', async (req, res) => {
       { repuestos: listaObjetivo }
     );
 
+    const totalesOt = await recalcularTotalOt(db, req.idTaller, idOt);
+
     res.json({
       mensaje: `Repuestos actualizados en OT #${idOt}`,
       id_orden: idOt,
-      repuestos: repuestosActualizados
+      repuestos: repuestosActualizados,
+      mano_obra: totalesOt?.mano_obra,
+      total_estimado: totalesOt?.total_estimado
     });
   } catch (error) {
     console.error('Error actualizando repuestos de la OT:', error);
