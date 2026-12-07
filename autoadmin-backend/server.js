@@ -196,6 +196,31 @@ function normalizarRut(valor) {
 
 const ERROR_RUT_INVALIDO = 'RUT inválido. Revisa el número y el dígito verificador (ej: 12.345.678-5)';
 
+// --- Categorías de inventario ---------------------------------------------------
+// Lista fija. Si agregas o cambias una, actualiza también el CHECK de la tabla (ver SQL de migración).
+const CATEGORIAS_REPUESTO = [
+  'Lubricantes y fluidos',
+  'Filtros',
+  'Frenos',
+  'Motor',
+  'Suspensión y dirección',
+  'Eléctrico y baterías',
+  'Neumáticos',
+  'Carrocería',
+  'Herramientas e insumos',
+  'Otros'
+];
+
+// undefined = no se envió (o es el valor antiguo "N/A"); null = envió algo que no está en la lista
+function normalizarCategoria(valor) {
+  if (valor === undefined || valor === null) return undefined;
+  const texto = String(valor).trim();
+  if (texto === '' || texto.toUpperCase() === 'N/A') return undefined;
+  return CATEGORIAS_REPUESTO.find((c) => c.toLowerCase() === texto.toLowerCase()) || null;
+}
+
+const ERROR_CATEGORIA_INVALIDA = `Categoría inválida. Opciones: ${CATEGORIAS_REPUESTO.join(', ')}`;
+
 // --- Presupuesto de la OT ----------------------------------------------------
 // El servidor es la fuente de verdad: total_estimado = mano_obra + SUM(cantidad * precio_unitario).
 const aEnteroNoNegativo = (valor) => {
@@ -749,7 +774,8 @@ app.get('/api/inventario', async (req, res) => {
         id_repuesto: item.id_repuesto,
         sku: item.codigo,
         nombre: item.nombre,
-        cat: 'N/A',
+        cat: item.categoria || 'Otros',
+        categoria: item.categoria || 'Otros',
         ubi: item.ubicacion || 'Sin ubicación',
         stock,
         min,
@@ -767,18 +793,28 @@ app.get('/api/inventario', async (req, res) => {
   }
 });
 
+app.get('/api/inventario/categorias', (req, res) => {
+  res.json(CATEGORIAS_REPUESTO);
+});
+
 app.post('/api/inventario', async (req, res) => {
   try {
-    const { sku, nombre, stock, stock_actual, min, stock_minimo, ubi, ubicacion } = req.body;
+    const { sku, nombre, stock, stock_actual, min, stock_minimo, ubi, ubicacion, categoria, cat } = req.body;
     const stockVal = stock ?? stock_actual ?? 0;
     const minVal = min ?? stock_minimo ?? 0;
     const ubiVal = ubi || ubicacion || 'Bodega General';
 
+    const categoriaIngresada = normalizarCategoria(categoria ?? cat);
+    if (categoriaIngresada === null) {
+      return res.status(400).json({ error: ERROR_CATEGORIA_INVALIDA });
+    }
+    const categoriaVal = categoriaIngresada || 'Otros';
+
     const result = await db.query(
-      `INSERT INTO repuesto (codigo, nombre, stock_actual, stock_minimo, ubicacion, id_taller)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO repuesto (codigo, nombre, stock_actual, stock_minimo, ubicacion, categoria, id_taller)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
-      [sku, nombre, stockVal, minVal, ubiVal, req.idTaller]
+      [sku, nombre, stockVal, minVal, ubiVal, categoriaVal, req.idTaller]
     );
     res.status(201).json({ mensaje: 'Repuesto guardado exitosamente', data: result.rows[0] });
   } catch (error) {
@@ -793,17 +829,23 @@ app.post('/api/inventario', async (req, res) => {
 app.put('/api/inventario/:sku', async (req, res) => {
   try {
     const { sku } = req.params;
-    const { nombre, stock, stock_actual, min, stock_minimo, ubicacion, ubi } = req.body;
+    const { nombre, stock, stock_actual, min, stock_minimo, ubicacion, ubi, categoria, cat } = req.body;
     const stockVal = stock_actual ?? stock ?? 0;
     const minVal = stock_minimo ?? min ?? 0;
     const ubiVal = ubicacion || ubi || 'Bodega General';
 
+    const categoriaIngresada = normalizarCategoria(categoria ?? cat);
+    if (categoriaIngresada === null) {
+      return res.status(400).json({ error: ERROR_CATEGORIA_INVALIDA });
+    }
+
     const result = await db.query(
       `UPDATE repuesto
-       SET nombre = $1, stock_actual = $2, stock_minimo = $3, ubicacion = $4
-       WHERE codigo = $5 AND id_taller = $6
+       SET nombre = $1, stock_actual = $2, stock_minimo = $3, ubicacion = $4,
+           categoria = COALESCE($5, categoria)
+       WHERE codigo = $6 AND id_taller = $7
        RETURNING *`,
-      [nombre, stockVal, minVal, ubiVal, sku, req.idTaller]
+      [nombre, stockVal, minVal, ubiVal, categoriaIngresada || null, sku, req.idTaller]
     );
 
     if (result.rows.length === 0) {
@@ -901,7 +943,8 @@ app.patch('/api/inventario/:sku/stock', async (req, res) => {
         id_repuesto: item.id_repuesto,
         sku: item.codigo,
         nombre: item.nombre,
-        cat: 'N/A',
+        cat: item.categoria || 'Otros',
+        categoria: item.categoria || 'Otros',
         ubi: item.ubicacion || 'Sin ubicación',
         stock: Number(item.stock_actual),
         min: Number(item.stock_minimo),

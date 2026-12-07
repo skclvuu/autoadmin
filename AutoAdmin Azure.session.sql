@@ -1,60 +1,49 @@
--- Normaliza los RUT existentes al formato 12.345.678-5 (AutoAdmin)
--- Aplica a cliente.rut y mecanico.rut. Ejecutar en autoadmin_db. Hacer backup antes (pg_dump).
--- Ojo: no pude probar este script contra una base real; revisa los resultados de los pasos 1 y 2.
+-- Agrega categorías fijas al inventario (AutoAdmin)
+-- Ejecutar en autoadmin_db ANTES de reiniciar el servidor con el server.js nuevo.
+-- Hacer backup antes (pg_dump). No pude probar este script contra una base real.
 
--- Función temporal (solo existe durante esta sesión)
-CREATE OR REPLACE FUNCTION pg_temp.rut_formato(entrada text) RETURNS text AS $$
-DECLARE
-  limpio text;
-  cuerpo text;
-  dv text;
-  suma int := 0;
-  factor int := 2;
-  i int;
-  resto int;
-  dv_calc text;
-BEGIN
-  IF entrada IS NULL THEN RETURN NULL; END IF;
-  limpio := upper(regexp_replace(entrada, '[^0-9Kk]', '', 'g'));
-  IF length(limpio) < 8 OR length(limpio) > 9 THEN RETURN NULL; END IF;
-  cuerpo := substr(limpio, 1, length(limpio) - 1);
-  dv := right(limpio, 1);
-  IF cuerpo !~ '^[0-9]+$' THEN RETURN NULL; END IF;
-  FOR i IN REVERSE length(cuerpo)..1 LOOP
-    suma := suma + substr(cuerpo, i, 1)::int * factor;
-    factor := CASE WHEN factor = 7 THEN 2 ELSE factor + 1 END;
-  END LOOP;
-  resto := 11 - (suma % 11);
-  dv_calc := CASE resto WHEN 11 THEN '0' WHEN 10 THEN 'K' ELSE resto::text END;
-  IF dv_calc <> dv THEN RETURN NULL; END IF;
-  RETURN regexp_replace(cuerpo, '(\d)(?=(\d{3})+$)', '\1.', 'g') || '-' || dv;
-END;
-$$ LANGUAGE plpgsql IMMUTABLE;
-
--- 1) RUT que NO son válidos (no se modifican; corrígelos a mano desde la app):
-SELECT 'cliente' AS tabla, id_cliente AS id, rut FROM cliente
-WHERE rut IS NOT NULL AND pg_temp.rut_formato(rut) IS NULL
-UNION ALL
-SELECT 'mecanico', id_mecanico, rut FROM mecanico
-WHERE rut IS NOT NULL AND rut <> '' AND pg_temp.rut_formato(rut) IS NULL;
-
--- 2) Duplicados que aparecerían al normalizar (debe salir vacío; si no, corrígelos antes del paso 3):
-SELECT 'cliente' AS tabla, id_taller, pg_temp.rut_formato(rut) AS rut_normalizado, COUNT(*) AS cantidad
-FROM cliente WHERE pg_temp.rut_formato(rut) IS NOT NULL
-GROUP BY id_taller, pg_temp.rut_formato(rut) HAVING COUNT(*) > 1
-UNION ALL
-SELECT 'mecanico', id_taller, pg_temp.rut_formato(rut), COUNT(*)
-FROM mecanico WHERE pg_temp.rut_formato(rut) IS NOT NULL
-GROUP BY id_taller, pg_temp.rut_formato(rut) HAVING COUNT(*) > 1;
-
--- 3) Normalizar solo los válidos (los demás no se tocan)
 BEGIN;
-UPDATE cliente SET rut = pg_temp.rut_formato(rut)
-WHERE pg_temp.rut_formato(rut) IS NOT NULL AND rut <> pg_temp.rut_formato(rut);
 
-UPDATE mecanico SET rut = pg_temp.rut_formato(rut)
-WHERE pg_temp.rut_formato(rut) IS NOT NULL AND rut <> pg_temp.rut_formato(rut);
+-- 1) Columna nueva: todo lo existente queda como 'Otros'
+ALTER TABLE repuesto ADD COLUMN IF NOT EXISTS categoria varchar(40) NOT NULL DEFAULT 'Otros';
 
--- Revisa el resultado y confirma con COMMIT; (o ROLLBACK; si algo no cuadra)
-SELECT 'cliente' AS tabla, id_cliente AS id, rut FROM cliente ORDER BY id_cliente;
-SELECT 'mecanico' AS tabla, id_mecanico AS id, rut FROM mecanico ORDER BY id_mecanico;
+-- 2) Solo se permiten las categorías de la lista (misma lista que CATEGORIAS_REPUESTO en server.js)
+ALTER TABLE repuesto DROP CONSTRAINT IF EXISTS repuesto_categoria_check;
+ALTER TABLE repuesto ADD CONSTRAINT repuesto_categoria_check CHECK (categoria IN (
+  'Lubricantes y fluidos', 'Filtros', 'Frenos', 'Motor', 'Suspensión y dirección',
+  'Eléctrico y baterías', 'Neumáticos', 'Carrocería', 'Herramientas e insumos', 'Otros'
+));
+
+COMMIT;
+
+-- ------------------------------------------------------------------------------
+-- OPCIONAL: clasificar los repuestos existentes según palabras del nombre.
+-- Primero mira la vista previa (3a). Si te convence, ejecuta 3b. Revisa igual después a mano.
+-- El orden de los WHEN importa: "filtro de aceite" cae en Filtros porque Filtros va primero.
+-- ------------------------------------------------------------------------------
+
+-- 3a) Vista previa (no modifica nada)
+WITH clasificacion AS (
+  SELECT id_repuesto, codigo, nombre,
+    CASE
+      WHEN nombre ~* 'filtro'                                                        THEN 'Filtros'
+      WHEN nombre ~* 'neum[aá]tic|llanta|\maro\M|c[aá]mara'                          THEN 'Neumáticos'
+      WHEN nombre ~* 'pastilla|freno|disco|balata|zapata|tambor'                     THEN 'Frenos'
+      WHEN nombre ~* 'aceite|lubric|refriger|l[ií]quido|grasa|anticong|valvulina|hidr[aá]ulico' THEN 'Lubricantes y fluidos'
+      WHEN nombre ~* 'bater[ií]a|ampolleta|fusible|alternador|arranque|sensor|cable|rel[eé]' THEN 'Eléctrico y baterías'
+      WHEN nombre ~* 'amortiguador|r[oó]tula|terminal|bieleta|cremallera|resorte|barra|buje' THEN 'Suspensión y dirección'
+      WHEN nombre ~* 'correa|buj[ií]a|empaquet|bomba|termostato|junta|culata|pist[oó]n|radiador|embrague' THEN 'Motor'
+      WHEN nombre ~* 'parachoque|espejo|faro|puerta|cap[oó]|moldura|parabrisas'      THEN 'Carrocería'
+      WHEN nombre ~* 'herramienta|guante|trapo|limpiador|sellador|insumo|desengrasante' THEN 'Herramientas e insumos'
+      ELSE 'Otros'
+    END AS categoria_sugerida
+  FROM repuesto
+)
+SELECT * FROM clasificacion ORDER BY categoria_sugerida, nombre;
+
+-- 3b) Aplicar la clasificación (solo toca los que hoy están en 'Otros')
+-- BEGIN;
+-- UPDATE repuesto r SET categoria = c.categoria_sugerida
+-- FROM (  <pega aquí el WITH ... SELECT de 3a, sin el ORDER BY final>  ) c
+-- WHERE r.id_repuesto = c.id_repuesto AND r.categoria = 'Otros';
+-- COMMIT;

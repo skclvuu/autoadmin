@@ -1,5 +1,19 @@
 import { useState, useEffect } from 'react'
 
+// Lista de respaldo; la lista oficial viene del servidor (GET /api/inventario/categorias)
+const CATEGORIAS_RESPALDO = [
+  'Lubricantes y fluidos',
+  'Filtros',
+  'Frenos',
+  'Motor',
+  'Suspensión y dirección',
+  'Eléctrico y baterías',
+  'Neumáticos',
+  'Carrocería',
+  'Herramientas e insumos',
+  'Otros'
+]
+
 export default function Inventario({ seccionActiva = 'gestion' }) {
   const [repuestos, setRepuestos] = useState([])
   const [movimientos, setMovimientos] = useState([])
@@ -29,6 +43,9 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
     min: '',
     precio: ''
   })
+
+  const [categorias, setCategorias] = useState(CATEGORIAS_RESPALDO)
+  const [filtroCategoria, setFiltroCategoria] = useState('Todas')
 
   const [busqueda, setBusqueda] = useState('')
   const [soloAgotados, setSoloAgotados] = useState(false)
@@ -95,6 +112,20 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
     }
   }, [seccionActiva])
 
+  useEffect(() => {
+    const cargarCategorias = async () => {
+      try {
+        const res = await fetch('/api/inventario/categorias')
+        if (!res.ok) return
+        const data = await res.json()
+        if (Array.isArray(data) && data.length > 0) setCategorias(data)
+      } catch (error) {
+        console.error('No se pudieron cargar las categorías:', error)
+      }
+    }
+    cargarCategorias()
+  }, [])
+
   const manejarCambio = (e) => {
     setFormulario({ ...formulario, [e.target.name]: e.target.value })
   }
@@ -140,7 +171,7 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
       sku: skuActual || '',
       nombre: repuesto.nombre || '',
       ubicacion: repuesto.ubicacion || repuesto.ubi || '',
-      categoria: repuesto.categoria || 'General',
+      categoria: categorias.includes(repuesto.categoria) ? repuesto.categoria : 'Otros',
       stock: repuesto.stock ?? 0,
       min: repuesto.min ?? 0,
       precio: repuesto.precio ? String(Math.round(Number(repuesto.precio))) : '0'
@@ -157,7 +188,8 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
           stock_actual: Number(datosEditados.stock),
           stock_minimo: Number(datosEditados.min),
           ubicacion: datosEditados.ubicacion,
-          ubi: datosEditados.ubicacion
+          ubi: datosEditados.ubicacion,
+          categoria: datosEditados.categoria
         })
       })
       const data = await respuesta.json().catch(() => ({}))
@@ -688,11 +720,20 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
   }
 
   // --- VISTA POR DEFECTO: GESTIÓN DE REPUESTOS ---
+  const categoriaDe = (item) => item.categoria || item.cat || 'Otros'
+  const conteoPorCategoria = repuestos.reduce((acc, item) => {
+    const c = categoriaDe(item)
+    acc[c] = (acc[c] || 0) + 1
+    return acc
+  }, {})
   const repuestosFiltrados = repuestos.filter((item) =>
-    String(item.nombre || '').toLowerCase().includes(busqueda.toLowerCase()) ||
-    String(item.sku || item.codigo || '').toLowerCase().includes(busqueda.toLowerCase()) ||
-    String(item.ubicacion || item.ubi || '').toLowerCase().includes(busqueda.toLowerCase()) ||
-    String(item.categoria || '').toLowerCase().includes(busqueda.toLowerCase())
+    (filtroCategoria === 'Todas' || categoriaDe(item) === filtroCategoria) &&
+    (
+      String(item.nombre || '').toLowerCase().includes(busqueda.toLowerCase()) ||
+      String(item.sku || item.codigo || '').toLowerCase().includes(busqueda.toLowerCase()) ||
+      String(item.ubicacion || item.ubi || '').toLowerCase().includes(busqueda.toLowerCase()) ||
+      String(item.categoria || '').toLowerCase().includes(busqueda.toLowerCase())
+    )
   )
   const totalPaginas = Math.ceil(repuestosFiltrados.length / repuestosPorPagina)
   const repuestosPaginados = repuestosFiltrados.slice(
@@ -778,6 +819,21 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
                   />
                 </div>
                 <div>
+                  <label style={{ fontSize: '13px', fontWeight: '600' }}>Categoría</label>
+                  <select
+                    name="categoria"
+                    value={formulario.categoria}
+                    onChange={manejarCambio}
+                    required
+                    style={inputStyle}
+                  >
+                    <option value="">Seleccione una categoría...</option>
+                    {categorias.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
                   <label style={{ fontSize: '13px', fontWeight: '600' }}>Stock Actual</label>
                   <input
                     type="number"
@@ -861,6 +917,35 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
           </div>
         </div>
 
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '20px' }}>
+          {['Todas', ...categorias].map((c) => {
+            const activo = filtroCategoria === c
+            const cantidad = c === 'Todas' ? repuestos.length : conteoPorCategoria[c] || 0
+            return (
+              <button
+                key={c}
+                type="button"
+                onClick={() => {
+                  setFiltroCategoria(c)
+                  setPaginaActual(1)
+                }}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: '999px',
+                  fontSize: '13px',
+                  fontWeight: '600',
+                  cursor: 'pointer',
+                  border: activo ? '1px solid #2563eb' : '1px solid var(--border-color)',
+                  backgroundColor: activo ? '#2563eb' : 'transparent',
+                  color: activo ? '#ffffff' : 'var(--text-main)'
+                }}
+              >
+                {c} <span style={{ opacity: 0.75, marginLeft: '4px' }}>{cantidad}</span>
+              </button>
+            )
+          })}
+        </div>
+
         {cargando ? (
           <p style={{ color: 'var(--text-muted)' }}>Cargando inventario...</p>
         ) : (
@@ -871,6 +956,7 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
                   <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)', fontSize: '13px' }}>
                     <th style={{ padding: '12px 10px', fontWeight: '700' }}>SKU</th>
                     <th style={{ padding: '12px 10px', fontWeight: '700' }}>Repuesto</th>
+                    <th style={{ padding: '12px 10px', fontWeight: '700' }}>Categoría</th>
                     <th style={{ padding: '12px 10px', fontWeight: '700' }}>Ubicación</th>
                     <th style={{ padding: '12px 10px', fontWeight: '700' }}>Stock</th>
                     <th style={{ padding: '12px 10px', fontWeight: '700' }}>Mínimo</th>
@@ -884,7 +970,7 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
                       const bajoStock = esCritico(item)
                       const skuTexto = item.sku || item.codigo || '-'
                       const enEdicion = editandoSku === skuTexto
-                      const ubicacionTexto = item.ubicacion || item.ubi || item.categoria || '-'
+                      const ubicacionTexto = item.ubicacion || item.ubi || '-'
 
                       return (
                         <tr key={item.id_repuesto || skuTexto || idx} style={{ borderBottom: '1px solid var(--border-color)', fontSize: '14px' }}>
@@ -903,6 +989,23 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
                               />
                             ) : (
                               item.nombre
+                            )}
+                          </td>
+
+                          <td style={{ padding: '16px 10px', color: 'var(--text-muted)' }}>
+                            {enEdicion ? (
+                              <select
+                                name="categoria"
+                                value={datosEditados.categoria}
+                                onChange={manejarCambioEdicion}
+                                style={editInputStyle}
+                              >
+                                {categorias.map((c) => (
+                                  <option key={c} value={c}>{c}</option>
+                                ))}
+                              </select>
+                            ) : (
+                              categoriaDe(item)
                             )}
                           </td>
 
@@ -1068,7 +1171,7 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
                     })
                   ) : (
                     <tr>
-                      <td colSpan="7" style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                      <td colSpan="8" style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)' }}>
                         No se encontraron repuestos.
                       </td>
                     </tr>
