@@ -1,0 +1,704 @@
+[
+  {
+    "table_name": "alerta_stock",
+    "column_name": "id_alerta",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "alerta_stock",
+    "column_name": "id_repuesto",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "alerta_stock",
+    "column_name": "fecha",
+    "data_type": "timestamp without time zone",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "alerta_stock",
+    "column_name": "estado",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "alerta_stock",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "cliente",
+    "column_name": "id_cliente",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "cliente",
+    "column_name": "tipo_cliente",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "cliente",
+    "column_name": "nombre_razon_social",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "cliente",
+    "column_name": "rut",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "cliente",
+    "column_name": "telefono",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "cliente",
+    "column_name": "email",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "cliente",
+    "column_name": "direccion",
+    "data_type": "text",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "cliente",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "cotizacion",
+    "column_name": "id_cotizacion",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "cotizacion",
+    "column_name": "id_vehiculo",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "cotizacion",
+    "column_name": "vehiculo_temporal",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "cotizacion",
+    "column_name": "fecha_emision",
+    "data_type": "date",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "cotizacion",
+    "column_name": "detalle",
+    "data_type": "text",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "cotizacion",
+    "column_name": "total",
+    "data_type": "numeric",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "cotizacion",
+    "column_name": "estado",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "cotizacion",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "detalle_presupuesto",
+    "column_name": "id_detalle",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "detalle_presupuesto",
+    "column_name": "id_presupuesto",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "detalle_presupuesto",
+    "column_name": "tipo_item",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "detalle_presupuesto",
+    "column_name": "cantidad",
+    "data_type": "numeric",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "detalle_presupuesto",
+    "column_name": "valor_unitario",
+    "data_type": "numeric",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "historial_mecanico",
+    "column_name": "id_historial",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "historial_mecanico",
+    "column_name": "id_mecanico",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "historial_mecanico",
+    "column_name": "evento",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "historial_mecanico",
+    "column_name": "detalle",
+    "data_type": "text",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "historial_mecanico",
+    "column_name": "fecha_evento",
+    "data_type": "timestamp without time zone",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "historial_mecanico",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "mecanico",
+    "column_name": "id_mecanico",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "mecanico",
+    "column_name": "nombre",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "mecanico",
+    "column_name": "rut",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "mecanico",
+    "column_name": "cargo",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "mecanico",
+    "column_name": "correo",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "mecanico",
+    "column_name": "acceso",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "mecanico",
+    "column_name": "activo",
+    "data_type": "boolean",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "mecanico",
+    "column_name": "creado_en",
+    "data_type": "timestamp without time zone",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "mecanico",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "id_movimiento",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "id_repuesto",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "id_ot",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "id_usuario",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "tipo",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "cantidad",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "fecha",
+    "data_type": "timestamp without time zone",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "anterior",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "nuevo",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "motivo",
+    "data_type": "text",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "movimiento_inventario",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "id_ot",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "id_vehiculo",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "creado_por",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "id_mecanico",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "fecha_ingreso",
+    "data_type": "date",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "fecha_cierre",
+    "data_type": "date",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "fecha_entrega",
+    "data_type": "date",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "estado",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "diagnostico",
+    "data_type": "text",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "plazo_responsabilidad",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "total_estimado",
+    "data_type": "numeric",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "mano_obra",
+    "data_type": "numeric",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "diagnostico_tecnico",
+    "data_type": "text",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "fecha_presupuesto",
+    "data_type": "timestamp with time zone",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "orden_trabajo",
+    "column_name": "fecha_aprobacion",
+    "data_type": "timestamp with time zone",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "ot_mecanico",
+    "column_name": "id_ot",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_mecanico",
+    "column_name": "id_mecanico",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_mecanico",
+    "column_name": "fecha_asignacion",
+    "data_type": "date",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_mecanico",
+    "column_name": "rol_asignado",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "ot_repuesto",
+    "column_name": "id_ot",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_repuesto",
+    "column_name": "id_repuesto",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_repuesto",
+    "column_name": "cantidad",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_repuesto",
+    "column_name": "valor_unitario",
+    "data_type": "numeric",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_repuesto",
+    "column_name": "precio_unitario",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_repuesto",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_servicio",
+    "column_name": "id_ot_servicio",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_servicio",
+    "column_name": "id_ot",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_servicio",
+    "column_name": "servicio_ejecutado",
+    "data_type": "text",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "ot_servicio",
+    "column_name": "valor",
+    "data_type": "numeric",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "presupuesto",
+    "column_name": "id_presupuesto",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "presupuesto",
+    "column_name": "id_ot",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "presupuesto",
+    "column_name": "estado",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "presupuesto",
+    "column_name": "total",
+    "data_type": "numeric",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "repuesto",
+    "column_name": "id_repuesto",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "repuesto",
+    "column_name": "codigo",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "repuesto",
+    "column_name": "nombre",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "repuesto",
+    "column_name": "stock_actual",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "repuesto",
+    "column_name": "stock_minimo",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "repuesto",
+    "column_name": "ubicacion",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "repuesto",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "repuesto",
+    "column_name": "categoria",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "rol",
+    "column_name": "id_rol",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "rol",
+    "column_name": "nombre",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "taller",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "taller",
+    "column_name": "nombre",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "taller",
+    "column_name": "rut",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "taller",
+    "column_name": "telefono",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "taller",
+    "column_name": "correo",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "taller",
+    "column_name": "direccion",
+    "data_type": "character varying",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "taller",
+    "column_name": "estado",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "taller",
+    "column_name": "creado_en",
+    "data_type": "timestamp without time zone",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "usuario",
+    "column_name": "id_usuario",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "usuario",
+    "column_name": "id_rol",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "usuario",
+    "column_name": "email",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "usuario",
+    "column_name": "password_hash",
+    "data_type": "text",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "usuario",
+    "column_name": "creado_en",
+    "data_type": "timestamp without time zone",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "usuario",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "vehiculo",
+    "column_name": "id_vehiculo",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "vehiculo",
+    "column_name": "id_cliente",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "vehiculo",
+    "column_name": "patente",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "vehiculo",
+    "column_name": "marca",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "vehiculo",
+    "column_name": "modelo",
+    "data_type": "character varying",
+    "is_nullable": "NO"
+  },
+  {
+    "table_name": "vehiculo",
+    "column_name": "anio",
+    "data_type": "integer",
+    "is_nullable": "YES"
+  },
+  {
+    "table_name": "vehiculo",
+    "column_name": "id_taller",
+    "data_type": "integer",
+    "is_nullable": "NO"
+  }
+]

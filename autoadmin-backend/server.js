@@ -1809,12 +1809,37 @@ app.put('/api/cotizaciones/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { detalle, total, estado } = req.body;
+
+    if (!['Borrador', 'Emitida', 'Aprobada', 'Rechazada'].includes(estado)) {
+      return res.status(400).json({ error: 'Estado de cotización inválido' });
+    }
+    if (typeof detalle !== 'string' || !detalle.trim()) {
+      return res.status(400).json({ error: 'El detalle de la cotización es obligatorio' });
+    }
+    const totalNum = Number(total);
+    if (!Number.isFinite(totalNum) || totalNum < 0) {
+      return res.status(400).json({ error: 'Total inválido' });
+    }
+
+    // El vehículo solo se cambia si viene en la petición (cambiar estado desde la tabla no lo toca)
+    const cambiaVehiculo = Object.prototype.hasOwnProperty.call(req.body, 'id_vehiculo') && req.body.id_vehiculo;
+    if (cambiaVehiculo) {
+      const vehiculoRes = await db.query(
+        'SELECT 1 FROM vehiculo WHERE id_vehiculo = $1 AND id_taller = $2',
+        [req.body.id_vehiculo, req.idTaller]
+      );
+      if (vehiculoRes.rows.length === 0) {
+        return res.status(400).json({ error: 'El vehículo seleccionado no existe' });
+      }
+    }
+
     const result = await db.query(
       `UPDATE cotizacion
-       SET detalle = $1, total = $2, estado = $3
-       WHERE id_cotizacion = $4 AND id_taller = $5
+       SET detalle = $1, total = $2, estado = $3,
+           id_vehiculo = CASE WHEN $4::boolean THEN $5::int ELSE id_vehiculo END
+       WHERE id_cotizacion = $6 AND id_taller = $7
        RETURNING *`,
-      [detalle, total, estado, id, req.idTaller]
+      [detalle, totalNum, estado, !!cambiaVehiculo, cambiaVehiculo ? req.body.id_vehiculo : null, id, req.idTaller]
     );
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Cotización no encontrada' });

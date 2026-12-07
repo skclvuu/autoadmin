@@ -105,6 +105,8 @@ function App() {
 
   // Control del botón "atrás" del navegador (ver efectos más abajo)
   const proteccionAtrasRef = useRef(false)
+  // Opción a abrir al cambiar de módulo desde el menú lateral (si no, se usa la inicial del módulo)
+  const opcionPendienteRef = useRef(null)
   const reforzadoRef = useRef(false)
   const vistaRef = useRef(null)
   vistaRef.current = vistaActual
@@ -128,7 +130,9 @@ function App() {
   useEffect(() => {
     if (vistaActual) {
       localStorage.setItem('vistaAutoAdmin', vistaActual)
-      setOpcionLateralActiva(OPCION_INICIAL_POR_MODULO[vistaActual] || '')
+      const opcionPendiente = opcionPendienteRef.current
+      opcionPendienteRef.current = null
+      setOpcionLateralActiva(opcionPendiente || OPCION_INICIAL_POR_MODULO[vistaActual] || '')
     } else {
       localStorage.removeItem('vistaAutoAdmin')
       setOpcionLateralActiva('')
@@ -330,6 +334,18 @@ function App() {
     }
   }
 
+  // Desde el menú lateral jerárquico: ir a una opción de OTRO módulo
+  const irAModuloDesdeMenu = (nombre, opcion) => {
+    if (!tienePermisoModulo(user?.rol, nombre) || nombre === vistaActual) return
+    opcionPendienteRef.current = opcion || null
+    seleccionarVista(nombre)
+  }
+
+  // Módulos que el rol actual puede ver en el menú lateral
+  const modulosVisiblesMenu = Object.keys(OPCION_INICIAL_POR_MODULO).filter((nombre) =>
+    tienePermisoModulo(user?.rol, nombre)
+  )
+
   // Desde Clientes: ir a Vehículos con el cliente recién guardado ya elegido
   const irAVehiculosConCliente = (cliente) => {
     setClienteParaVehiculo(cliente?.id_cliente ?? null)
@@ -382,6 +398,8 @@ function App() {
         modulo={vistaActual}
         opcionActiva={opcionLateralActiva}
         onSeleccionarOpcion={setOpcionLateralActiva}
+        onSeleccionarModulo={irAModuloDesdeMenu}
+        modulosVisibles={modulosVisiblesMenu}
         onVolverInicio={() => seleccionarVista(null)}
       />
 

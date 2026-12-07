@@ -9,6 +9,39 @@ const ESTADOS_COTIZACION = [
   { id: 'Emitida', label: 'Emitidas' }
 ]
 
+const ESTADOS_EDITABLES = ['Borrador', 'Emitida', 'Aprobada', 'Rechazada']
+
+const montoDeTexto = (texto) => Number(String(texto || '').replace(/[^0-9]/g, '')) || 0
+
+// Mismo formato que arma la creación y que leen el PDF y el correo:
+// SERVICIO | MO: $x | Repuestos: $y | Otros: $z | Nota: ...
+// (se cambia "|" por "/" dentro de los textos para no romper el formato)
+const armarDetalleCotizacion = ({ servicio, mano_obra, repuestos, otros, nota }) =>
+  `${String(servicio || '').replace(/\|/g, '/').trim().toUpperCase()} | MO: $${Number(mano_obra) || 0} | Repuestos: $${Number(repuestos) || 0} | Otros: $${Number(otros) || 0} | Nota: ${String(nota || '').replace(/\|/g, '/').trim()}`
+
+// Lee el texto de "detalle" y lo devuelve en campos editables.
+// aproximado = la cotización no traía desglose (texto libre): se deja el neto en "Otros".
+function parsearDetalleParaEditar(coti) {
+  const campos = { servicio: '', mano_obra: '', repuestos: '', otros: '', nota: '' }
+  const partes = String(coti.detalle || '').split('|').map((p) => p.trim()).filter(Boolean)
+
+  partes.forEach((parte, indice) => {
+    if (/^mo\s*:/i.test(parte)) campos.mano_obra = montoDeTexto(parte) || ''
+    else if (/^repuestos\s*:/i.test(parte)) campos.repuestos = montoDeTexto(parte) || ''
+    else if (/^otros\s*:/i.test(parte)) campos.otros = montoDeTexto(parte) || ''
+    else if (/^nota\s*:/i.test(parte)) campos.nota = parte.replace(/^nota\s*:/i, '').trim()
+    else if (indice === 0) campos.servicio = parte
+  })
+
+  const suma = (Number(campos.mano_obra) || 0) + (Number(campos.repuestos) || 0) + (Number(campos.otros) || 0)
+  let aproximado = false
+  if (suma === 0 && Number(coti.total) > 0) {
+    campos.otros = Math.round(Number(coti.total) / 1.19)
+    aproximado = true
+  }
+  return { campos, aproximado }
+}
+
 export default function Cotizaciones({ seccionActiva = 'nueva' }) {
   const [cotizaciones, setCotizaciones] = useState([])
   const [vehiculos, setVehiculos] = useState([])
@@ -34,6 +67,12 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
   const [enviandoId, setEnviandoId] = useState(null)
   const [notificacion, setNotificacion] = useState(null)
   const temporizadorAviso = useRef(null)
+
+  // Edición completa de una cotización existente
+  const [cotiEditando, setCotiEditando] = useState(null)
+  const [formEdicion, setFormEdicion] = useState(null)
+  const [guardandoEdicion, setGuardandoEdicion] = useState(false)
+  const [errorEdicion, setErrorEdicion] = useState('')
 
   useEffect(() => () => clearTimeout(temporizadorAviso.current), [])
 
@@ -116,6 +155,81 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
       cargarDatos()
     } catch (error) {
       console.error('Error al actualizar estado:', error)
+    }
+  }
+
+  const abrirEdicion = (coti) => {
+    const { campos, aproximado } = parsearDetalleParaEditar(coti)
+    setCotiEditando(coti)
+    setFormEdicion({
+      ...campos,
+      id_vehiculo: coti.id_vehiculo ? String(coti.id_vehiculo) : '',
+      estado: ESTADOS_EDITABLES.includes(coti.estado) ? coti.estado : 'Borrador',
+      aproximado
+    })
+    setErrorEdicion('')
+  }
+
+  const cerrarEdicion = () => {
+    if (guardandoEdicion) return
+    setCotiEditando(null)
+    setFormEdicion(null)
+  }
+
+  const manejarCambioEdicion = (e) => {
+    const { name, value } = e.target
+    setFormEdicion((prev) => ({ ...prev, [name]: value }))
+  }
+
+  const guardarEdicion = async (e) => {
+    e.preventDefault()
+    if (!cotiEditando || !formEdicion || guardandoEdicion) return
+
+    if (!formEdicion.servicio.trim()) {
+      setErrorEdicion('Indica el servicio principal.')
+      return
+    }
+    const netoEd =
+      (Number(formEdicion.mano_obra) || 0) +
+      (Number(formEdicion.repuestos) || 0) +
+      (Number(formEdicion.otros) || 0)
+    if (netoEd <= 0) {
+      setErrorEdicion('Ingresa al menos un monto (mano de obra, repuestos u otros).')
+      return
+    }
+
+    const cuerpo = {
+      detalle: armarDetalleCotizacion(formEdicion),
+      total: netoEd + Math.round(netoEd * 0.19),
+      estado: formEdicion.estado
+    }
+    const cambioVehiculo =
+      formEdicion.id_vehiculo && String(formEdicion.id_vehiculo) !== String(cotiEditando.id_vehiculo ?? '')
+    if (cambioVehiculo) cuerpo.id_vehiculo = Number(formEdicion.id_vehiculo)
+
+    setGuardandoEdicion(true)
+    setErrorEdicion('')
+    try {
+      const res = await fetch(`/api/cotizaciones/${cotiEditando.id_cotizacion}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cuerpo)
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setErrorEdicion(data.error || 'No se pudieron guardar los cambios')
+        return
+      }
+      const idGuardado = cotiEditando.id_cotizacion
+      setCotiEditando(null)
+      setFormEdicion(null)
+      await cargarDatos()
+      mostrarNotificacion('ok', `Cotización #${idGuardado} actualizada`)
+    } catch (error) {
+      console.error('Error al editar cotización:', error)
+      setErrorEdicion('Error de red al guardar')
+    } finally {
+      setGuardandoEdicion(false)
     }
   }
 
@@ -977,7 +1091,7 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
                   <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '30%' }}>Detalle</th>
                   <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Total</th>
                   <th style={{ padding: '0 8px 16px 8px', fontWeight: '600' }}>Estado</th>
-                  <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '120px' }}>Acciones</th>
+                  <th style={{ padding: '0 8px 16px 8px', fontWeight: '600', width: '180px' }}>Acciones</th>
                 </tr>
               </thead>
               <tbody>
@@ -1017,7 +1131,15 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
                         </td>
 
                         <td style={{ padding: '16px 8px' }}>
-                          <div style={{ display: 'flex', gap: '6px' }}>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              onClick={() => abrirEdicion(coti)}
+                              title="Editar cotización"
+                              style={{ backgroundColor: '#059669', color: 'white', border: 'none', padding: '8px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}
+                            >
+                              Editar
+                            </button>
                             <button
                               type="button"
                               onClick={() => generarPDF(coti)}
@@ -1078,6 +1200,179 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
     </div>
   )
 
+  const modalEdicion = cotiEditando && formEdicion && (() => {
+    const netoEd =
+      (Number(formEdicion.mano_obra) || 0) +
+      (Number(formEdicion.repuestos) || 0) +
+      (Number(formEdicion.otros) || 0)
+    const ivaEd = Math.round(netoEd * 0.19)
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 900,
+          backgroundColor: 'rgba(0,0,0,0.55)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '16px'
+        }}
+      >
+        <form
+          onSubmit={guardarEdicion}
+          style={{
+            width: '100%',
+            maxWidth: '640px',
+            maxHeight: '92vh',
+            overflowY: 'auto',
+            backgroundColor: 'var(--bg-card)',
+            border: '1px solid var(--border-color)',
+            borderRadius: '12px',
+            padding: '24px',
+            boxSizing: 'border-box'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+            <h3 style={{ margin: 0, fontSize: '18px', color: 'var(--text-main)' }}>
+              Editar cotización #{cotiEditando.id_cotizacion}
+            </h3>
+            <button
+              type="button"
+              onClick={cerrarEdicion}
+              aria-label="Cerrar"
+              style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontSize: '22px', cursor: 'pointer', lineHeight: 1 }}
+            >
+              ×
+            </button>
+          </div>
+
+          {formEdicion.aproximado && (
+            <p style={{ margin: '0 0 16px 0', padding: '10px 12px', borderRadius: '8px', fontSize: '13px', backgroundColor: 'rgba(245, 158, 11, 0.12)', color: 'var(--text-main)' }}>
+              Esta cotización no tenía desglose de montos: el neto quedó en "Otros". Repártelo entre mano de obra, repuestos y otros si quieres.
+            </p>
+          )}
+
+          <div style={{ marginBottom: '16px' }}>
+            <label style={{ fontSize: '14px', fontWeight: '500' }}>Vehículo (Cliente)</label>
+            <VehiculoSelect
+              name="id_vehiculo"
+              vehiculos={vehiculos}
+              value={formEdicion.id_vehiculo}
+              onChange={manejarCambioEdicion}
+              style={inputStyle}
+              placeholder="Seleccione un vehículo..."
+              formato={(v) => `${v.patente} - ${v.nombre_cliente}`}
+            />
+          </div>
+
+          <div style={{ marginBottom: '16px' }}>
+            <label style={{ fontSize: '14px', fontWeight: '500' }}>Servicio principal</label>
+            <input
+              type="text"
+              name="servicio"
+              value={formEdicion.servicio}
+              onChange={manejarCambioEdicion}
+              required
+              style={inputStyle}
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '16px', marginBottom: '16px' }}>
+            {[
+              ['mano_obra', 'Mano de obra ($)'],
+              ['repuestos', 'Repuestos ($)'],
+              ['otros', 'Otros ($)']
+            ].map(([nombre, etiqueta]) => (
+              <div key={nombre}>
+                <label style={{ fontSize: '14px', fontWeight: '500' }}>{etiqueta}</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  name={nombre}
+                  value={formEdicion[nombre]}
+                  onChange={manejarCambioEdicion}
+                  style={inputStyle}
+                />
+              </div>
+            ))}
+          </div>
+
+          <div style={{ marginBottom: '16px' }}>
+            <label style={{ fontSize: '14px', fontWeight: '500' }}>Detalle adicional</label>
+            <textarea
+              name="nota"
+              value={formEdicion.nota}
+              onChange={manejarCambioEdicion}
+              rows="3"
+              style={{ ...inputStyle, resize: 'vertical' }}
+            />
+          </div>
+
+          <div style={{ marginBottom: '20px' }}>
+            <label style={{ fontSize: '14px', fontWeight: '500' }}>Estado</label>
+            <select name="estado" value={formEdicion.estado} onChange={manejarCambioEdicion} style={inputStyle}>
+              {ESTADOS_EDITABLES.map((est) => (
+                <option key={est} value={est}>{est}</option>
+              ))}
+            </select>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '8px',
+              padding: '14px 16px',
+              borderRadius: '8px',
+              border: '1px solid var(--border-color)',
+              backgroundColor: 'rgba(148, 163, 184, 0.08)',
+              marginBottom: '16px'
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Total (IVA incluido)</div>
+              <div style={{ fontSize: '26px', fontWeight: 'bold', color: 'var(--text-main)' }}>
+                ${(netoEd + ivaEd).toLocaleString('es-CL')}
+              </div>
+            </div>
+            <div style={{ textAlign: 'right', fontSize: '13px', color: 'var(--text-muted)' }}>
+              <div>Neto: ${netoEd.toLocaleString('es-CL')}</div>
+              <div>IVA: ${ivaEd.toLocaleString('es-CL')}</div>
+            </div>
+          </div>
+
+          {errorEdicion && (
+            <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#dc2626' }}>{errorEdicion}</p>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+            <button
+              type="button"
+              onClick={cerrarEdicion}
+              disabled={guardandoEdicion}
+              style={{ padding: '10px 18px', borderRadius: '8px', border: '1px solid var(--border-color)', backgroundColor: 'transparent', color: 'var(--text-main)', cursor: 'pointer', fontWeight: '600' }}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={guardandoEdicion}
+              style={{ padding: '10px 18px', borderRadius: '8px', border: 'none', backgroundColor: guardandoEdicion ? '#64748b' : '#2563eb', color: '#ffffff', cursor: guardandoEdicion ? 'wait' : 'pointer', fontWeight: '700' }}
+            >
+              {guardandoEdicion ? 'Guardando...' : 'Guardar cambios'}
+            </button>
+          </div>
+        </form>
+      </div>
+    )
+  })()
+
   const avisoFlotante = notificacion && (
     <div
       role="status"
@@ -1117,6 +1412,7 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
     return (
       <>
         {avisoFlotante}
+        {modalEdicion}
         <p style={{ color: 'var(--text-muted)', margin: '0 0 32px 0' }}>
           Consulta y seguimiento de cotizaciones por estado en AutoAdmin
         </p>
@@ -1133,6 +1429,7 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
       {renderFormularioNueva()}
       {renderTablaCotizaciones(false)}
       {avisoFlotante}
+      {modalEdicion}
     </>
   )
 }

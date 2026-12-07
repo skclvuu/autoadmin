@@ -32,6 +32,7 @@ import {
   ArrowLeft,
   PanelLeftClose,
   PanelLeftOpen,
+  ChevronDown,
   Menu,
   X
 } from 'lucide-react'
@@ -118,14 +119,22 @@ function useEsMovil() {
   return esMovil
 }
 
+// Menú jerárquico: lista todos los módulos y, al abrir uno, sus opciones.
+//   - onSeleccionarModulo(nombreModulo, idOpcion): se llama al elegir una opción de OTRO módulo.
+//     Si no se pasa, el menú se comporta como antes (solo muestra el módulo actual).
+//   - modulosVisibles: nombres de módulos a mostrar (por ejemplo, según el rol). Por defecto, todos.
+//   - contadores: números por id de opción; se aplican solo a las opciones del módulo actual.
 export default function MenuLateralModulo({
   modulo,
   opcionActiva,
   onSeleccionarOpcion,
+  onSeleccionarModulo,
   onVolverInicio,
+  modulosVisibles,
   contadores = {}
 }) {
   const esMovil = useEsMovil()
+  const jerarquico = typeof onSeleccionarModulo === 'function'
 
   // Escritorio: se puede contraer a íconos (en tablets parte contraído)
   const [colapsado, setColapsado] = useState(
@@ -137,11 +146,24 @@ export default function MenuLateralModulo({
   // En móvil el cajón siempre muestra textos completos
   const mostrarCompacto = !esMovil && colapsado
 
-  const config = CONFIG_MODULOS[modulo] || {
-    icono: Wrench,
-    opciones: []
-  }
+  const configDe = (nombre) => CONFIG_MODULOS[nombre] || { icono: Wrench, opciones: [] }
+  const config = configDe(modulo)
   const IconoModulo = config.icono
+
+  // Acordeón: un solo módulo abierto a la vez; sigue al módulo actual cuando cambia
+  const [moduloExpandido, setModuloExpandido] = useState(modulo)
+  useEffect(() => {
+    setModuloExpandido(modulo)
+  }, [modulo])
+
+  // Módulos que se muestran (siempre incluye el actual)
+  const nombresModulos = (() => {
+    if (!jerarquico) return [modulo]
+    const base = Array.isArray(modulosVisibles)
+      ? modulosVisibles.filter((n) => CONFIG_MODULOS[n])
+      : Object.keys(CONFIG_MODULOS)
+    return base.includes(modulo) ? base : [modulo, ...base]
+  })()
 
   // Si se pasa a escritorio, cerrar el cajón
   useEffect(() => {
@@ -166,9 +188,148 @@ export default function MenuLateralModulo({
     }
   }, [esMovil, abierto])
 
-  const seleccionar = (id) => {
-    onSeleccionarOpcion(id)
+  const seleccionar = (nombreModulo, id) => {
+    if (nombreModulo === modulo) onSeleccionarOpcion(id)
+    else onSeleccionarModulo?.(nombreModulo, id)
     if (esMovil) setAbierto(false)
+  }
+
+  // Clic en el encabezado de un módulo: si tiene una sola opción va directo; si no, abre/cierra
+  const alternarModulo = (nombre) => {
+    const opciones = configDe(nombre).opciones
+    if (opciones.length === 1) {
+      seleccionar(nombre, opciones[0].id)
+      return
+    }
+    if (mostrarCompacto) {
+      // En modo íconos no caben las opciones: se expande el menú y se abre ese módulo
+      setColapsado(false)
+      setModuloExpandido(nombre)
+      return
+    }
+    setModuloExpandido((prev) => (prev === nombre ? null : nombre))
+  }
+
+  const botonOpcion = (nombreModulo, op, anidada) => {
+    const IconoOp = op.icono
+    const esDelActual = nombreModulo === modulo
+    const activa = esDelActual && opcionActiva === op.id
+    const contador = esDelActual ? contadores[op.id] : undefined
+
+    return (
+      <button
+        key={op.id}
+        type="button"
+        onClick={() => seleccionar(nombreModulo, op.id)}
+        title={mostrarCompacto ? op.label : undefined}
+        aria-current={activa ? 'page' : undefined}
+        style={{
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: mostrarCompacto ? 'center' : 'space-between',
+          gap: '12px',
+          padding: mostrarCompacto ? '12px 8px' : anidada ? '9px 12px' : '12px 14px',
+          borderRadius: anidada ? '10px' : '12px',
+          border: 'none',
+          backgroundColor: activa ? '#2a374b' : 'transparent',
+          color: activa ? '#ffffff' : '#cbd5e1',
+          fontSize: anidada ? '13.5px' : '14px',
+          fontWeight: activa ? '600' : '500',
+          cursor: 'pointer',
+          textAlign: 'left',
+          transition: 'background-color 0.15s ease, color 0.15s ease'
+        }}
+      >
+        <span style={{ display: 'flex', alignItems: 'center', gap: anidada ? '10px' : '12px', minWidth: 0 }}>
+          <IconoOp size={anidada ? 16 : 18} style={{ flexShrink: 0 }} />
+          {!mostrarCompacto && <span style={{ lineHeight: 1.25 }}>{op.label}</span>}
+        </span>
+
+        {!mostrarCompacto && typeof contador === 'number' && (
+          <span style={{ fontSize: '13px', color: '#94a3b8', fontWeight: '600' }}>
+            {contador}
+          </span>
+        )}
+      </button>
+    )
+  }
+
+  const etiquetaModulo = (nombre) => (nombre === 'Panel principal' ? 'Dashboard' : nombre)
+
+  const grupoModulo = (nombre) => {
+    const cfg = configDe(nombre)
+    const IconoGrupo = cfg.icono
+    const esActual = nombre === modulo
+    const unica = cfg.opciones.length === 1
+    const expandido = moduloExpandido === nombre && !unica
+    const idLista = `submenu-${nombre.replace(/\s+/g, '-')}`
+    const activoDirecto = unica && esActual && opcionActiva === cfg.opciones[0].id
+
+    return (
+      <div key={nombre}>
+        <button
+          type="button"
+          onClick={() => alternarModulo(nombre)}
+          title={mostrarCompacto ? etiquetaModulo(nombre) : undefined}
+          aria-expanded={unica ? undefined : expandido}
+          aria-controls={unica ? undefined : idLista}
+          aria-current={activoDirecto ? 'page' : undefined}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: mostrarCompacto ? 'center' : 'space-between',
+            gap: '12px',
+            padding: mostrarCompacto ? '12px 8px' : '12px 14px',
+            borderRadius: '12px',
+            border: 'none',
+            backgroundColor: activoDirecto ? '#2a374b' : esActual ? '#1b2638' : 'transparent',
+            color: esActual ? '#ffffff' : '#cbd5e1',
+            fontSize: '14px',
+            fontWeight: esActual ? '700' : '500',
+            cursor: 'pointer',
+            textAlign: 'left',
+            transition: 'background-color 0.15s ease, color 0.15s ease'
+          }}
+        >
+          <span style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+            <IconoGrupo size={18} color={esActual ? '#60a5fa' : undefined} style={{ flexShrink: 0 }} />
+            {!mostrarCompacto && <span style={{ lineHeight: 1.25 }}>{etiquetaModulo(nombre)}</span>}
+          </span>
+
+          {!mostrarCompacto && !unica && (
+            <ChevronDown
+              size={16}
+              style={{
+                flexShrink: 0,
+                color: '#94a3b8',
+                transform: expandido ? 'rotate(180deg)' : 'none',
+                transition: 'transform 0.2s ease'
+              }}
+            />
+          )}
+        </button>
+
+        {expandido && !mostrarCompacto && (
+          <div
+            id={idLista}
+            role="group"
+            aria-label={etiquetaModulo(nombre)}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '2px',
+              margin: '4px 0 6px 20px',
+              paddingLeft: '10px',
+              borderLeft: '1px solid #2b3b55'
+            }}
+          >
+            {cfg.opciones.map((op) => botonOpcion(nombre, op, true))}
+          </div>
+        )}
+      </div>
+    )
   }
 
   const volver = () => {
@@ -246,7 +407,7 @@ export default function MenuLateralModulo({
       )}
 
       <aside
-        aria-label={`Menú de ${modulo}`}
+        aria-label={jerarquico ? 'Menú principal' : `Menú de ${modulo}`}
         style={{
           flexShrink: 0,
           backgroundColor: '#131b29',
@@ -271,7 +432,9 @@ export default function MenuLateralModulo({
         >
           {!mostrarCompacto && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-              <IconoModulo size={22} color="#60a5fa" style={{ flexShrink: 0 }} />
+              {jerarquico
+                ? <Wrench size={22} color="#60a5fa" style={{ flexShrink: 0 }} />
+                : <IconoModulo size={22} color="#60a5fa" style={{ flexShrink: 0 }} />}
               <span
                 style={{
                   fontSize: '17px',
@@ -281,7 +444,7 @@ export default function MenuLateralModulo({
                   overflowWrap: 'anywhere'
                 }}
               >
-                {modulo === 'Panel principal' ? 'Dashboard' : modulo}
+                {jerarquico ? 'AutoAdmin' : etiquetaModulo(modulo)}
               </span>
             </div>
           )}
@@ -328,49 +491,9 @@ export default function MenuLateralModulo({
         </div>
 
         <nav style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 }}>
-          {config.opciones.map((op) => {
-            const IconoOp = op.icono
-            const activa = opcionActiva === op.id
-            const contador = contadores[op.id]
-
-            return (
-              <button
-                key={op.id}
-                type="button"
-                onClick={() => seleccionar(op.id)}
-                title={mostrarCompacto ? op.label : undefined}
-                aria-current={activa ? 'page' : undefined}
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: mostrarCompacto ? 'center' : 'space-between',
-                  gap: '12px',
-                  padding: mostrarCompacto ? '12px 8px' : '12px 14px',
-                  borderRadius: '12px',
-                  border: 'none',
-                  backgroundColor: activa ? '#2a374b' : 'transparent',
-                  color: activa ? '#ffffff' : '#cbd5e1',
-                  fontSize: '14px',
-                  fontWeight: activa ? '600' : '500',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  transition: 'background-color 0.15s ease, color 0.15s ease'
-                }}
-              >
-                <span style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-                  <IconoOp size={18} style={{ flexShrink: 0 }} />
-                  {!mostrarCompacto && <span style={{ lineHeight: 1.25 }}>{op.label}</span>}
-                </span>
-
-                {!mostrarCompacto && typeof contador === 'number' && (
-                  <span style={{ fontSize: '13px', color: '#94a3b8', fontWeight: '600' }}>
-                    {contador}
-                  </span>
-                )}
-              </button>
-            )
-          })}
+          {jerarquico
+            ? nombresModulos.map((nombre) => grupoModulo(nombre))
+            : config.opciones.map((op) => botonOpcion(modulo, op, false))}
         </nav>
 
         <button
