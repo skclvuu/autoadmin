@@ -1,6 +1,25 @@
 import { useState, useEffect, useRef } from 'react'
 import VehiculoSelect from './VehiculoSelect'
 
+// --- Patente chilena: se muestra y guarda como XX-XX-XX ----------------------
+// Formatos válidos: 4 letras + 2 números (BC-DF-12) o 2 letras + 4 números (AB-12-34).
+const limpiarPatente = (valor) => String(valor ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+
+// Para escribir: va agregando los guiones solos mientras se tipea (máx. 6 caracteres)
+const formatearPatente = (valor) =>
+  (limpiarPatente(valor).slice(0, 6).match(/.{1,2}/g) || []).join('-')
+
+// Para mostrar datos ya guardados: solo da formato si son exactamente 6 caracteres
+const mostrarPatente = (valor) =>
+  limpiarPatente(valor).length === 6 ? formatearPatente(valor) : String(valor ?? '')
+
+const patenteValida = (valor) => /^([A-Z]{4}[0-9]{2}|[A-Z]{2}[0-9]{4})$/.test(limpiarPatente(valor))
+
+const MENSAJE_PATENTE = 'Patente inválida. Formato chileno: AB-CD-12 (4 letras y 2 números) o AB-12-34 (2 letras y 4 números)'
+
+// Compara patentes ignorando guiones, espacios y mayúsculas
+const mismaPatente = (a, b) => !!a && !!b && limpiarPatente(a) === limpiarPatente(b)
+
 function SelectorCliente({ clientes, value, onChange, placeholder = 'Seleccione un cliente...', compacto = false }) {
   const [abierto, setAbierto] = useState(false)
   const [busqueda, setBusqueda] = useState('')
@@ -160,6 +179,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
     patente: '', marca: '', modelo: '', anio: '', id_cliente: clienteInicialId ?? ''
   })
 
+  const [errorFormulario, setErrorFormulario] = useState('')
   const [editandoId, setEditandoId] = useState(null)
   const [datosEditados, setDatosEditados] = useState({
     patente: '', marca: '', modelo: '', anio: '', id_cliente: ''
@@ -202,11 +222,14 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
   }, [])
 
   const manejarCambio = (e) => {
-    setFormulario({ ...formulario, [e.target.name]: e.target.value })
+    const { name, value } = e.target
+    if (name === 'patente') setErrorFormulario('')
+    setFormulario({ ...formulario, [name]: name === 'patente' ? formatearPatente(value) : value })
   }
 
   const manejarCambioEdicion = (e) => {
-    setDatosEditados({ ...datosEditados, [e.target.name]: e.target.value })
+    const { name, value } = e.target
+    setDatosEditados({ ...datosEditados, [name]: name === 'patente' ? formatearPatente(value) : value })
   }
 
   const manejarBusqueda = (e) => {
@@ -220,6 +243,10 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
       alert('Por favor, selecciona un cliente de la lista.')
       return
     }
+    if (!patenteValida(formulario.patente)) {
+      setErrorFormulario(MENSAJE_PATENTE)
+      return
+    }
 
     try {
       const respuesta = await fetch('/api/vehiculos', {
@@ -228,8 +255,12 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
         body: JSON.stringify(formulario)
       })
       if (respuesta.ok) {
+        setErrorFormulario('')
         setFormulario({ patente: '', marca: '', modelo: '', anio: '', id_cliente: '' })
         cargarDatos()
+      } else {
+        const data = await respuesta.json().catch(() => ({}))
+        setErrorFormulario(data.error || 'No se pudo guardar el vehículo')
       }
     } catch (error) {
       console.error('Error en POST:', error)
@@ -239,7 +270,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
   const iniciarEdicion = (vehiculo) => {
     setEditandoId(vehiculo.id_vehiculo)
     setDatosEditados({
-      patente: vehiculo.patente,
+      patente: mostrarPatente(vehiculo.patente),
       marca: vehiculo.marca,
       modelo: vehiculo.modelo,
       anio: vehiculo.anio,
@@ -256,6 +287,10 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
       alert('Por favor, selecciona un cliente de la lista.')
       return
     }
+    if (!patenteValida(datosEditados.patente)) {
+      alert(MENSAJE_PATENTE)
+      return
+    }
 
     try {
       const respuesta = await fetch(`/api/vehiculos/${id}`, {
@@ -266,14 +301,18 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
       if (respuesta.ok) {
         setEditandoId(null)
         cargarDatos()
+      } else {
+        const data = await respuesta.json().catch(() => ({}))
+        alert(data.error || 'No se pudo actualizar el vehículo')
       }
     } catch (error) {
       console.error('Error al actualizar:', error)
     }
   }
 
+  const consultaPatente = limpiarPatente(busquedaPatente)
   const vehiculosFiltrados = vehiculos.filter(vehiculo =>
-    vehiculo.patente.toLowerCase().includes(busquedaPatente.toLowerCase())
+    !consultaPatente || limpiarPatente(vehiculo.patente).includes(consultaPatente)
   )
   const totalPaginas = Math.ceil(vehiculosFiltrados.length / vehiculosPorPagina)
   const indiceUltimo = paginaActual * vehiculosPorPagina
@@ -289,7 +328,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
   const ordenesDelVehiculo = vehiculoDetalle
     ? ordenes.filter(o =>
         String(o.id_vehiculo) === String(vehiculoDetalle.id_vehiculo) ||
-        (o.patente && o.patente.toLowerCase() === vehiculoDetalle.patente.toLowerCase())
+        mismaPatente(o.patente, vehiculoDetalle.patente)
       )
     : []
 
@@ -335,7 +374,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
     const ordenesBase = vehiculoSeleccionado
       ? ordenes.filter(o =>
           String(o.id_vehiculo) === String(vehiculoSeleccionado.id_vehiculo) ||
-          (o.patente && o.patente.toLowerCase() === vehiculoSeleccionado.patente.toLowerCase())
+          mismaPatente(o.patente, vehiculoSeleccionado.patente)
         )
       : ordenes
 
@@ -347,6 +386,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
       const coincideTexto =
         !textoBusqueda ||
         (ot.patente || '').toLowerCase().includes(textoBusqueda) ||
+        (limpiarPatente(textoBusqueda) !== '' && limpiarPatente(ot.patente).includes(limpiarPatente(textoBusqueda))) ||
         (ot.nombre_cliente || '').toLowerCase().includes(textoBusqueda) ||
         (ot.descripcion_falla || '').toLowerCase().includes(textoBusqueda) ||
         (ot.nombre_mecanico || '').toLowerCase().includes(textoBusqueda) ||
@@ -395,7 +435,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
                 onChange={(e) => setVehiculoHistorialId(e.target.value)}
                 style={inputStyle}
                 placeholder={`Escribir patente o buscar (${vehiculos.length} vehículos)...`}
-                formato={(v) => `${v.patente} — ${v.marca} ${v.modelo} (${v.nombre_cliente || 'Sin dueño'})`}
+                formato={(v) => `${mostrarPatente(v.patente)} — ${v.marca} ${v.modelo} (${v.nombre_cliente || 'Sin dueño'})`}
               />
             </div>
 
@@ -436,7 +476,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
               <div>
                 <span style={{ fontSize: '20px', fontWeight: '700', color: '#2563eb' }}>
-                  {vehiculoSeleccionado.patente}
+                  {mostrarPatente(vehiculoSeleccionado.patente)}
                 </span>
                 <span style={{ marginLeft: '10px', fontSize: '15px', fontWeight: '600', color: 'var(--text-main)' }}>
                   {vehiculoSeleccionado.marca} {vehiculoSeleccionado.modelo} · Año {vehiculoSeleccionado.anio}
@@ -477,7 +517,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
             <h3 style={{ margin: 0, fontSize: '18px', color: 'var(--text-main)' }}>
               {vehiculoSeleccionado
-                ? `Reparaciones de ${vehiculoSeleccionado.patente}`
+                ? `Reparaciones de ${mostrarPatente(vehiculoSeleccionado.patente)}`
                 : 'Historial General de Reparaciones'}
             </h3>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '13px' }}>
@@ -520,7 +560,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
                           {formatearFecha(ot.fecha_ingreso || ot.fecha)}
                         </td>
                         <td style={{ padding: '14px 8px' }}>
-                          <div style={{ fontWeight: '600', color: 'var(--text-main)' }}>{ot.patente}</div>
+                          <div style={{ fontWeight: '600', color: 'var(--text-main)' }}>{mostrarPatente(ot.patente)}</div>
                           <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{ot.nombre_cliente}</div>
                         </td>
                         <td style={{ padding: '14px 8px', color: 'var(--text-main)' }}>
@@ -563,7 +603,24 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
         <h3 style={{ margin: '0 0 24px 0', fontSize: '18px', color: 'var(--text-main)' }}>Registrar Nuevo Vehículo</h3>
         <form onSubmit={guardarVehiculo}>
           <div className="grid-3" style={{ marginBottom: '24px' }}>
-            <div><label style={{ fontSize: '14px', fontWeight: '500' }}>Patente</label><input type="text" name="patente" value={formulario.patente} onChange={manejarCambio} required placeholder="Ej: AB123CD" style={inputStyle} /></div>
+            <div>
+              <label style={{ fontSize: '14px', fontWeight: '500' }}>Patente</label>
+              <input
+                type="text"
+                name="patente"
+                value={formulario.patente}
+                onChange={manejarCambio}
+                required
+                maxLength={8}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Ej: BC-DF-12"
+                style={{ ...inputStyle, textTransform: 'uppercase', letterSpacing: '0.06em', borderColor: errorFormulario ? '#dc2626' : inputStyle.borderColor }}
+              />
+              {errorFormulario && (
+                <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: '#dc2626' }}>{errorFormulario}</p>
+              )}
+            </div>
             <div><label style={{ fontSize: '14px', fontWeight: '500' }}>Marca</label><input type="text" name="marca" value={formulario.marca} onChange={manejarCambio} required placeholder="Ej: Toyota" style={inputStyle} /></div>
             <div><label style={{ fontSize: '14px', fontWeight: '500' }}>Modelo</label><input type="text" name="modelo" value={formulario.modelo} onChange={manejarCambio} required placeholder="Ej: Yaris" style={inputStyle} /></div>
             <div><label style={{ fontSize: '14px', fontWeight: '500' }}>Año</label><input type="number" name="anio" value={formulario.anio} onChange={manejarCambio} required placeholder="Ej: 2020" style={inputStyle} /></div>
@@ -613,7 +670,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
                     vehiculosPaginados.map((vehiculo) => (
                       <tr key={vehiculo.id_vehiculo} style={{ borderBottom: '1px solid var(--border-color)', fontSize: '14px' }}>
                         <td style={{ padding: '16px 8px', fontWeight: 'bold' }}>
-                          {editandoId === vehiculo.id_vehiculo ? <input type="text" name="patente" value={datosEditados.patente} onChange={manejarCambioEdicion} style={editInputStyle} /> : vehiculo.patente}
+                          {editandoId === vehiculo.id_vehiculo ? <input type="text" name="patente" value={datosEditados.patente} onChange={manejarCambioEdicion} maxLength={8} autoComplete="off" spellCheck={false} style={{ ...editInputStyle, textTransform: 'uppercase' }} /> : mostrarPatente(vehiculo.patente)}
                         </td>
                         <td style={{ padding: '16px 8px' }}>
                           {editandoId === vehiculo.id_vehiculo ? <input type="text" name="marca" value={datosEditados.marca} onChange={manejarCambioEdicion} style={editInputStyle} /> : vehiculo.marca}
@@ -711,7 +768,7 @@ export default function Vehiculos({ seccionActiva = 'registro', clienteInicialId
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px', borderBottom: '1px solid var(--border-color)', paddingBottom: '14px' }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '20px', color: '#2563eb' }}>{vehiculoDetalle.patente}</h3>
+                <h3 style={{ margin: 0, fontSize: '20px', color: '#2563eb' }}>{mostrarPatente(vehiculoDetalle.patente)}</h3>
                 <p style={{ margin: '4px 0 0 0', fontSize: '14px', color: 'var(--text-main)', fontWeight: '500' }}>
                   {vehiculoDetalle.marca} {vehiculoDetalle.modelo} · Año {vehiculoDetalle.anio}
                 </p>

@@ -9,7 +9,8 @@ const router = express.Router();
   Nunca devuelve: cliente, RUT, teléfono, correo, diagnóstico ni montos.
 */
 
-const PATENTE_VALIDA = /^[A-Z0-9]{6}$/;
+// Formatos chilenos: 4 letras + 2 números (BCDF12) o 2 letras + 4 números (AB1234). Igual que en la landing.
+const PATENTE_VALIDA = /^([A-Z]{4}[0-9]{2}|[A-Z]{2}[0-9]{4})$/;
 
 // Límite simple por IP: 20 consultas por minuto (evita que alguien "barra" patentes)
 const VENTANA_MS = 60 * 1000;

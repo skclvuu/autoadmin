@@ -152,6 +152,50 @@ function validarCambioEstadoOt(actual, nuevo) {
   return null;
 }
 
+// --- Patente chilena -----------------------------------------------------------
+// Se guarda siempre como XX-XX-XX (AB-CD-12 o AB-12-34). Debe coincidir con Vehiculos.jsx.
+const limpiarPatente = (valor) => String(valor ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+// Devuelve la patente con formato, o null si no es una patente chilena válida
+function normalizarPatente(valor) {
+  const limpia = limpiarPatente(valor);
+  if (!/^([A-Z]{4}[0-9]{2}|[A-Z]{2}[0-9]{4})$/.test(limpia)) return null;
+  return `${limpia.slice(0, 2)}-${limpia.slice(2, 4)}-${limpia.slice(4, 6)}`;
+}
+
+const ERROR_PATENTE_INVALIDA =
+  'Patente inválida. Formato chileno: AB-CD-12 (4 letras y 2 números) o AB-12-34 (2 letras y 4 números)';
+
+// --- RUT chileno ---------------------------------------------------------------
+// Se guarda siempre como 12.345.678-5 (cuerpo de 7 u 8 dígitos + dígito verificador, módulo 11).
+// Debe coincidir con las funciones de Clientes.jsx y Trabajadores.jsx.
+const limpiarRut = (valor) => String(valor ?? '').toUpperCase().replace(/[^0-9K]/g, '');
+
+function calcularDvRut(cuerpo) {
+  let suma = 0;
+  let factor = 2;
+  for (let i = cuerpo.length - 1; i >= 0; i--) {
+    suma += Number(cuerpo[i]) * factor;
+    factor = factor === 7 ? 2 : factor + 1;
+  }
+  const resto = 11 - (suma % 11);
+  if (resto === 11) return '0';
+  if (resto === 10) return 'K';
+  return String(resto);
+}
+
+// Devuelve el RUT con formato, o null si no es válido
+function normalizarRut(valor) {
+  const limpio = limpiarRut(valor);
+  if (limpio.length < 8 || limpio.length > 9) return null;
+  const cuerpo = limpio.slice(0, -1);
+  const dv = limpio.slice(-1);
+  if (!/^[0-9]+$/.test(cuerpo) || calcularDvRut(cuerpo) !== dv) return null;
+  return `${cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}-${dv}`;
+}
+
+const ERROR_RUT_INVALIDO = 'RUT inválido. Revisa el número y el dígito verificador (ej: 12.345.678-5)';
+
 // --- Presupuesto de la OT ----------------------------------------------------
 // El servidor es la fuente de verdad: total_estimado = mano_obra + SUM(cantidad * precio_unitario).
 const aEnteroNoNegativo = (valor) => {
@@ -537,12 +581,16 @@ app.get('/api/trabajadores/historial', soloAdmin, async (req, res) => {
 app.post('/api/trabajadores', soloAdmin, async (req, res) => {
   try {
     const { nombre, rut, cargo, correo, acceso, estado, activo, password } = req.body;
+    const rutNormalizado = rut && String(rut).trim() ? normalizarRut(rut) : null;
+    if (rut && String(rut).trim() && !rutNormalizado) {
+      return res.status(400).json({ error: ERROR_RUT_INVALIDO });
+    }
     const estaActivo =
       typeof activo === 'boolean' ? activo : (estado || 'Activo') !== 'Inactivo';
 
     const datosMecanico = [
       nombre,
-      rut || null,
+      rutNormalizado,
       cargo || 'Mecánico',
       correo || null,
       acceso || 'Mecánico',
@@ -619,6 +667,10 @@ app.put('/api/trabajadores/:id', soloAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const { nombre, rut, cargo, correo, acceso, estado, activo } = req.body;
+    const rutNormalizado = rut && String(rut).trim() ? normalizarRut(rut) : null;
+    if (rut && String(rut).trim() && !rutNormalizado) {
+      return res.status(400).json({ error: ERROR_RUT_INVALIDO });
+    }
     const estaActivo =
       typeof activo === 'boolean' ? activo : (estado || 'Activo') !== 'Inactivo';
 
@@ -627,7 +679,7 @@ app.put('/api/trabajadores/:id', soloAdmin, async (req, res) => {
        SET nombre = $1, rut = $2, cargo = $3, correo = $4, acceso = $5, activo = $6
        WHERE id_mecanico = $7 AND id_taller = $8
        RETURNING *`,
-      [nombre, rut || null, cargo || 'Mecánico', correo || null, acceso || 'Mecánico', estaActivo, id, req.idTaller]
+      [nombre, rutNormalizado, cargo || 'Mecánico', correo || null, acceso || 'Mecánico', estaActivo, id, req.idTaller]
     );
 
     if (updateRes.rows.length === 0) {
@@ -916,12 +968,16 @@ app.post('/api/clientes', async (req, res) => {
   try {
     const { tipo_cliente, rut, nombre, nombre_razon_social, telefono, email, direccion } = req.body;
     const nombreFinal = nombre || nombre_razon_social;
+    const rutNormalizado = normalizarRut(rut);
+    if (!rutNormalizado) {
+      return res.status(400).json({ error: ERROR_RUT_INVALIDO });
+    }
 
     const result = await db.query(
       `INSERT INTO cliente (tipo_cliente, nombre_razon_social, rut, telefono, email, direccion, id_taller)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
-      [tipo_cliente || 'Persona', nombreFinal, rut, telefono || null, email || null, direccion || null, req.idTaller]
+      [tipo_cliente || 'Persona', nombreFinal, rutNormalizado, telefono || null, email || null, direccion || null, req.idTaller]
     );
     res.status(201).json({ mensaje: 'Cliente guardado exitosamente', data: result.rows[0] });
   } catch (error) {
@@ -938,13 +994,17 @@ app.put('/api/clientes/:id', async (req, res) => {
     const { id } = req.params;
     const { rut, nombre, nombre_razon_social, telefono, email, direccion } = req.body;
     const nombreFinal = nombre || nombre_razon_social;
+    const rutNormalizado = normalizarRut(rut);
+    if (!rutNormalizado) {
+      return res.status(400).json({ error: ERROR_RUT_INVALIDO });
+    }
 
     const result = await db.query(
       `UPDATE cliente
        SET nombre_razon_social = $1, rut = $2, telefono = $3, email = $4, direccion = $5
        WHERE id_cliente = $6 AND id_taller = $7
        RETURNING *`,
-      [nombreFinal, rut, telefono || null, email || null, direccion || null, id, req.idTaller]
+      [nombreFinal, rutNormalizado, telefono || null, email || null, direccion || null, id, req.idTaller]
     );
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Cliente no encontrado' });
@@ -952,6 +1012,9 @@ app.put('/api/clientes/:id', async (req, res) => {
     res.json({ mensaje: 'Cliente actualizado correctamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error actualizando cliente:', error);
+    if (error.code === '23505') {
+      return res.status(400).json({ error: 'Ya existe un cliente con ese RUT' });
+    }
     res.status(500).json({ error: 'Error interno al actualizar BD' });
   }
 });
@@ -1094,11 +1157,15 @@ app.get('/api/patente/:patente', async (req, res) => {
 app.post('/api/vehiculos', async (req, res) => {
   try {
     const { patente, marca, modelo, anio, id_cliente } = req.body;
+    const patenteNormalizada = normalizarPatente(patente);
+    if (!patenteNormalizada) {
+      return res.status(400).json({ error: ERROR_PATENTE_INVALIDA });
+    }
     const result = await db.query(
       `INSERT INTO vehiculo (patente, marca, modelo, anio, id_cliente, id_taller)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [patente.toUpperCase(), marca, modelo, anio || null, id_cliente || null, req.idTaller]
+      [patenteNormalizada, marca, modelo, anio || null, id_cliente || null, req.idTaller]
     );
     res.status(201).json({ mensaje: 'Vehículo guardado exitosamente', data: result.rows[0] });
   } catch (error) {
@@ -1114,12 +1181,16 @@ app.put('/api/vehiculos/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { patente, marca, modelo, anio, id_cliente } = req.body;
+    const patenteNormalizada = normalizarPatente(patente);
+    if (!patenteNormalizada) {
+      return res.status(400).json({ error: ERROR_PATENTE_INVALIDA });
+    }
     const result = await db.query(
       `UPDATE vehiculo
        SET patente = $1, marca = $2, modelo = $3, anio = $4, id_cliente = $5
        WHERE id_vehiculo = $6 AND id_taller = $7
        RETURNING *`,
-      [patente.toUpperCase(), marca, modelo, anio || null, id_cliente || null, id, req.idTaller]
+      [patenteNormalizada, marca, modelo, anio || null, id_cliente || null, id, req.idTaller]
     );
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Vehículo no encontrado' });
@@ -1127,6 +1198,9 @@ app.put('/api/vehiculos/:id', async (req, res) => {
     res.json({ mensaje: 'Vehículo actualizado correctamente', data: result.rows[0] });
   } catch (error) {
     console.error('Error actualizando vehículo:', error);
+    if (error.code === '23505') {
+      return res.status(400).json({ error: 'Ya existe un vehículo con esa patente' });
+    }
     res.status(500).json({ error: 'Error interno al actualizar la BD' });
   }
 });
@@ -1623,8 +1697,8 @@ app.get('/api/consulta/:patente', async (req, res) => {
       `SELECT v.*, c.nombre_razon_social AS nombre_cliente, c.rut, c.telefono, c.email
        FROM vehiculo v
        LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
-       WHERE UPPER(v.patente) = UPPER($1) AND v.id_taller = $2`,
-      [patente, req.idTaller]
+       WHERE UPPER(REGEXP_REPLACE(v.patente, '[^A-Za-z0-9]', '', 'g')) = $1 AND v.id_taller = $2`,
+      [limpiarPatente(patente), req.idTaller]
     );
 
     if (vehiculoRes.rows.length === 0) {

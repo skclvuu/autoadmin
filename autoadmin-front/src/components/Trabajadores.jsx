@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { formatearRut, rutValido, mostrarRut, limpiarRut, pareceBusquedaRut, MENSAJE_RUT } from './rut'
 import {
   RefreshCw,
   UserPlus,
@@ -140,7 +141,7 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
     setCopiado(false)
     setForm({
       nombre: t.nombre || '',
-      rut: t.rut || '',
+      rut: t.rut ? mostrarRut(t.rut) : '',
       cargo: t.cargo || 'Mecánico',
       correo: t.correo || '',
       estado: t.estado || (t.activo === false ? 'Inactivo' : 'Activo'),
@@ -171,6 +172,10 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
   const guardarTrabajador = async (e) => {
     e.preventDefault()
     if (!form.nombre.trim() || !form.rut.trim()) return
+    if (!rutValido(form.rut)) {
+      setAvisoError(MENSAJE_RUT)
+      return
+    }
 
     setGuardando(true)
     setAvisoError('')
@@ -195,10 +200,12 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
       })
 
       if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
         setAvisoError(
-          res.status === 404
-            ? 'Error del servidor (404)'
-            : 'No se pudo guardar el trabajador.'
+          data.error ||
+            (res.status === 404
+              ? 'Error del servidor (404)'
+              : 'No se pudo guardar el trabajador.')
         )
         setGuardando(false)
         return
@@ -262,6 +269,7 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
     return (
       String(t.nombre || '').toLowerCase().includes(q) ||
       String(t.rut || '').toLowerCase().includes(q) ||
+      (pareceBusquedaRut(q) && limpiarRut(t.rut).includes(limpiarRut(q))) ||
       String(t.cargo || '').toLowerCase().includes(q) ||
       String(t.correo || '').toLowerCase().includes(q)
     )
@@ -336,8 +344,11 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
                   type="text"
                   required
                   value={form.rut}
-                  onChange={(e) => setForm({ ...form, rut: e.target.value })}
-                  placeholder="Ej: 18.456.789-0"
+                  onChange={(e) => setForm({ ...form, rut: formatearRut(e.target.value) })}
+                  maxLength={12}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Ej: 12.345.678-5"
                   style={inputStyle}
                 />
               </div>
@@ -675,7 +686,7 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
                     {trabajadorActual.nombre}
                   </h3>
                   <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-                    RUT: {trabajadorActual.rut || '-'} · Cargo: {trabajadorActual.cargo || '-'} · Estado: {trabajadorActual.estado || (trabajadorActual.activo === false ? 'Inactivo' : 'Activo')}
+                    RUT: {trabajadorActual.rut ? mostrarRut(trabajadorActual.rut) : '-'} · Cargo: {trabajadorActual.cargo || '-'} · Estado: {trabajadorActual.estado || (trabajadorActual.activo === false ? 'Inactivo' : 'Activo')}
                   </div>
                 </div>
                 <span
@@ -1050,7 +1061,7 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
                           {t.nombre}
                         </td>
                         <td style={{ padding: '14px 10px', color: 'var(--text-muted)' }}>
-                          {t.rut || '-'}
+                          {t.rut ? mostrarRut(t.rut) : '-'}
                         </td>
                         <td style={{ padding: '14px 10px', color: 'var(--text-main)' }}>
                           {t.cargo || '-'}

@@ -195,6 +195,11 @@ function formatearPatente(valor) {
   return String(valor || '').replace(/(.{2})(?=.)/g, '$1-')
 }
 
+// Formatos chilenos: 4 letras + 2 números (BC-DF-12) o 2 letras + 4 números (AB-12-34)
+function patenteValida(valor) {
+  return /^([A-Z]{4}[0-9]{2}|[A-Z]{2}[0-9]{4})$/.test(limpiarPatente(valor))
+}
+
 function formatearFecha(valor) {
   if (!valor) return 'Sin fecha'
   const fecha = new Date(valor)
@@ -595,8 +600,8 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
     evento.preventDefault()
     const consulta = limpiarPatente(patente)
 
-    if (consulta.length !== LARGO_PATENTE) {
-      setError('Ingresa una patente válida.')
+    if (!patenteValida(consulta)) {
+      setError('Ingresa una patente válida. Ejemplos: BC-DF-12 o AB-12-34.')
       setResultado(null)
       return
     }
@@ -705,7 +710,7 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
                 type="text"
                 value={formatearPatente(patente)}
                 onChange={(e) => setPatente(limpiarPatente(e.target.value))}
-                placeholder="Ingrese su patente"
+                placeholder="Ej: BC-DF-12"
                 autoComplete="off"
                 autoCapitalize="characters"
                 spellCheck={false}
@@ -720,7 +725,7 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
             </button>
           </form>
 
-          <p className="ls-ayuda">Escribe la patente sin guiones ni espacios.</p>
+          <p className="ls-ayuda">Los guiones se agregan solos. Formato: BC-DF-12 o AB-12-34.</p>
 
           {error && (
             <div className="ls-aviso" role="alert">

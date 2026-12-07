@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react'
+import { formatearRut, rutValido, mostrarRut, limpiarRut, pareceBusquedaRut, MENSAJE_RUT } from './rut'
 
 export default function Clientes({ onIrAVehiculos }) {
   const [clientes, setClientes] = useState([])
   const [vehiculos, setVehiculos] = useState([])
   const [cargando, setCargando] = useState(true)
   const [clienteDetalle, setClienteDetalle] = useState(null)
+  const [errorFormulario, setErrorFormulario] = useState('')
   const [clienteRecienGuardado, setClienteRecienGuardado] = useState(null)
 
   const [formulario, setFormulario] = useState({
@@ -45,11 +47,14 @@ export default function Clientes({ onIrAVehiculos }) {
   }, [])
 
   const manejarCambio = (e) => {
-    setFormulario({ ...formulario, [e.target.name]: e.target.value })
+    const { name, value } = e.target
+    if (name === 'rut') setErrorFormulario('')
+    setFormulario({ ...formulario, [name]: name === 'rut' ? formatearRut(value) : value })
   }
 
   const manejarCambioEdicion = (e) => {
-    setDatosEditados({ ...datosEditados, [e.target.name]: e.target.value })
+    const { name, value } = e.target
+    setDatosEditados({ ...datosEditados, [name]: name === 'rut' ? formatearRut(value) : value })
   }
 
   const manejarBusqueda = (e) => {
@@ -59,6 +64,10 @@ export default function Clientes({ onIrAVehiculos }) {
 
   const guardarCliente = async (e) => {
     e.preventDefault()
+    if (!rutValido(formulario.rut)) {
+      setErrorFormulario(MENSAJE_RUT)
+      return
+    }
     try {
       const respuesta = await fetch('/api/clientes', {
         method: 'POST',
@@ -72,8 +81,12 @@ export default function Clientes({ onIrAVehiculos }) {
           ...creado,
           nombreMostrado: creado.nombre_razon_social || creado.nombre || formulario.nombre
         })
+        setErrorFormulario('')
         setFormulario({ rut: '', nombre: '', telefono: '', email: '', direccion: '' })
         cargarClientes()
+      } else {
+        const data = await respuesta.json().catch(() => ({}))
+        setErrorFormulario(data.error || 'No se pudo guardar el cliente')
       }
     } catch (error) {
       console.error('Error en POST:', error)
@@ -83,7 +96,7 @@ export default function Clientes({ onIrAVehiculos }) {
   const iniciarEdicion = (cliente) => {
     setEditandoId(cliente.id_cliente)
     setDatosEditados({
-      rut: cliente.rut,
+      rut: mostrarRut(cliente.rut),
       nombre: cliente.nombre,
       telefono: cliente.telefono,
       email: cliente.email,
@@ -96,6 +109,10 @@ export default function Clientes({ onIrAVehiculos }) {
   }
 
   const guardarEdicion = async (id) => {
+    if (!rutValido(datosEditados.rut)) {
+      alert(MENSAJE_RUT)
+      return
+    }
     try {
       const respuesta = await fetch(`/api/clientes/${id}`, {
         method: 'PUT',
@@ -105,6 +122,9 @@ export default function Clientes({ onIrAVehiculos }) {
       if (respuesta.ok) {
         setEditandoId(null)
         cargarClientes()
+      } else {
+        const data = await respuesta.json().catch(() => ({}))
+        alert(data.error || 'No se pudo actualizar el cliente')
       }
     } catch (error) {
       console.error('Error al actualizar:', error)
@@ -112,8 +132,11 @@ export default function Clientes({ onIrAVehiculos }) {
   }
 
   // --- LÓGICA DE FILTRADO Y PAGINACIÓN ---
+  // Si lo escrito parece un RUT, se compara sin puntos ni guion (12345678 encuentra 12.345.678-5)
+  const buscaPorRut = pareceBusquedaRut(busquedaRut)
   const clientesFiltrados = clientes.filter(cliente =>
     (cliente.rut || '').toLowerCase().includes(busquedaRut.toLowerCase()) ||
+    (buscaPorRut && limpiarRut(cliente.rut).includes(limpiarRut(busquedaRut))) ||
     (cliente.nombre || '').toLowerCase().includes(busquedaRut.toLowerCase())
   )
 
@@ -155,7 +178,21 @@ export default function Clientes({ onIrAVehiculos }) {
           <div className="grid-3" style={{ marginBottom: '24px' }}>
             <div>
               <label style={{ fontSize: '14px', fontWeight: '500', color: 'var(--text-main)' }}>RUT</label>
-              <input type="text" name="rut" value={formulario.rut} onChange={manejarCambio} required placeholder="Ej: 12345678-9" style={inputStyle} />
+              <input
+                type="text"
+                name="rut"
+                value={formulario.rut}
+                onChange={manejarCambio}
+                required
+                maxLength={12}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Ej: 12.345.678-5"
+                style={{ ...inputStyle, borderColor: errorFormulario ? '#dc2626' : inputStyle.borderColor }}
+              />
+              {errorFormulario && (
+                <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: '#dc2626' }}>{errorFormulario}</p>
+              )}
             </div>
             <div>
               <label style={{ fontSize: '14px', fontWeight: '500', color: 'var(--text-main)' }}>Nombre Completo</label>
@@ -257,7 +294,7 @@ export default function Clientes({ onIrAVehiculos }) {
                     clientesPaginados.map((cliente) => (
                       <tr key={cliente.id_cliente} style={{ borderBottom: '1px solid var(--border-color)', fontSize: '14px', color: 'var(--text-main)' }}>
                         <td style={{ padding: '16px 8px', fontWeight: '500' }}>
-                          {editandoId === cliente.id_cliente ? <input type="text" name="rut" value={datosEditados.rut} onChange={manejarCambioEdicion} style={editInputStyle} /> : cliente.rut}
+                          {editandoId === cliente.id_cliente ? <input type="text" name="rut" value={datosEditados.rut} onChange={manejarCambioEdicion} maxLength={12} autoComplete="off" spellCheck={false} style={editInputStyle} /> : mostrarRut(cliente.rut)}
                         </td>
                         <td style={{ padding: '16px 8px' }}>
                           {editandoId === cliente.id_cliente ? <input type="text" name="nombre" value={datosEditados.nombre} onChange={manejarCambioEdicion} style={editInputStyle} /> : cliente.nombre}
@@ -364,7 +401,7 @@ export default function Clientes({ onIrAVehiculos }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px', borderBottom: '1px solid var(--border-color)', paddingBottom: '14px' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '19px', color: 'var(--text-main)' }}>{clienteDetalle.nombre}</h3>
-                <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>RUT: {clienteDetalle.rut}</p>
+                <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>RUT: {mostrarRut(clienteDetalle.rut)}</p>
               </div>
               <button
                 onClick={() => setClienteDetalle(null)}
