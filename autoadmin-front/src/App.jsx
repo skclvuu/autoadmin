@@ -8,10 +8,10 @@ import Clientes from './components/Clientes'
 import Vehiculos from './components/Vehiculos'
 import OrdenesTrabajo from './components/OrdenesTrabajo'
 import Cotizaciones from './components/Cotizaciones'
-import ConsultaPatente from './components/ConsultaPatente'
 import Inventario from './components/Inventario'
 import Login from './components/Login'
 import Trabajadores from './components/Trabajadores'
+import Reportes from './components/Reportes'
 import ChatbotAdministrativo from './components/ChatbotAdministrativo'
 import LandingSeguimiento from './components/LandingSeguimiento'
 
@@ -23,7 +23,7 @@ const MODULOS_POR_ROL = {
     'Órdenes de trabajo',
     'Inventario',
     'Cotizaciones',
-    'Consulta por patente',
+    'Reportes',
     'Gestión de Personal'
   ],
   secretaria: [
@@ -32,8 +32,7 @@ const MODULOS_POR_ROL = {
     'Vehículos',
     'Órdenes de trabajo',
     'Inventario',
-    'Cotizaciones',
-    'Consulta por patente'
+    'Cotizaciones'
   ]
 }
 
@@ -45,7 +44,7 @@ const OPCION_INICIAL_POR_MODULO = {
   'Órdenes de trabajo': 'gestionar',
   'Inventario': 'gestion',
   'Cotizaciones': 'nueva',
-  'Consulta por patente': 'consultar',
+  'Reportes': 'ordenes',
   'Gestión de Personal': 'registrados'
 }
 
@@ -385,6 +384,7 @@ function App() {
           user={user}
           onSeleccionarModulo={seleccionarVista}
           onCerrarSesion={handleLogout}
+          puedeVerModulo={(nombre) => tienePermisoModulo(user?.rol, nombre)}
         />
         <ChatbotAdministrativo user={user} />
       </>
@@ -476,13 +476,8 @@ function App() {
         {vistaActual === 'Cotizaciones' && (
           <Cotizaciones seccionActiva={opcionLateralActiva} />
         )}
-        {vistaActual === 'Consulta por patente' && (
-          <ConsultaPatente
-            seccionActiva={opcionLateralActiva}
-            onCambiarSeccion={setOpcionLateralActiva}
-          />
-        )}
         {vistaActual === 'Inventario' && <Inventario seccionActiva={opcionLateralActiva} />}
+        {vistaActual === 'Reportes' && <Reportes seccionActiva={opcionLateralActiva} />}
         {vistaActual === 'Gestión de Personal' && (
           <Trabajadores seccionActiva={opcionLateralActiva} />
         )}

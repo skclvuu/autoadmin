@@ -6,15 +6,15 @@ import {
   Wrench,
   Package,
   FileText,
-  Search,
+  BarChart3,
   UsersRound,
   Moon,
   Sun,
   LogOut,
   ArrowRight,
-  SlidersHorizontal,
   ShieldCheck
 } from 'lucide-react'
+import BuscadorGlobal from './BuscadorGlobal'
 
 // Misma clave que la página pública y el login: el tema se mantiene en todo el sistema
 const CLAVE_TEMA = 'temaMenuAutoAdmin'
@@ -57,10 +57,10 @@ const MODULOS = [
     color: '#d97706'
   },
   {
-    nombre: 'Consulta por patente',
-    descripcion: 'Historial de vehículos',
-    icono: Search,
-    color: '#475569'
+    nombre: 'Reportes',
+    descripcion: 'Informes por período y trazabilidad',
+    icono: BarChart3,
+    color: '#be123c'
   },
   {
     nombre: 'Gestión de Personal',
@@ -181,11 +181,11 @@ const ESTILOS = `
 /* ---------- Contenido ---------- */
 .mi-main {
   width: 100%; max-width: 1100px; margin: 0 auto;
-  padding: clamp(28px, 6vw, 72px) clamp(14px, 4vw, 36px);
+  padding: clamp(14px, 2.5vw, 28px) clamp(14px, 4vw, 36px);
   /* espacio extra abajo para que el botón flotante del chat no tape nada */
   padding-bottom: calc(clamp(28px, 6vw, 72px) + 80px + env(safe-area-inset-bottom, 0px));
 }
-.mi-bienvenida { text-align: center; margin-bottom: clamp(24px, 4vw, 44px); }
+.mi-bienvenida { text-align: center; margin-bottom: clamp(14px, 2vw, 22px); }
 .mi-insignia {
   display: inline-flex; align-items: center; gap: 8px;
   background-color: var(--insignia-fondo);
@@ -197,7 +197,7 @@ const ESTILOS = `
 .mi-bienvenida h2 {
   font-size: clamp(26px, 6vw, 44px);
   font-weight: 800; letter-spacing: -0.8px; line-height: 1.12;
-  margin: 0 0 12px;
+  margin: 0 0 8px;
 }
 .mi-bienvenida h2 em { font-style: normal; color: #2563eb; }
 .mi-bienvenida p {
@@ -206,7 +206,7 @@ const ESTILOS = `
 }
 .mi-sesion {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  margin-top: 16px !important;
+  margin-top: 12px !important;
   padding: 7px 14px; border-radius: 999px;
   background-color: var(--tarjeta); border: 1px solid var(--borde);
   font-size: 12px !important; max-width: 100%;
@@ -327,7 +327,7 @@ const ESTILOS = `
 }
 `
 
-export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }) {
+export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion, puedeVerModulo = () => true }) {
   const [tema, setTema] = useState(leerTemaInicial)
 
   const colores = TEMAS[tema]
@@ -400,11 +400,6 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }
       <main className="mi-main">
         {/* BIENVENIDA */}
         <div className="mi-bienvenida">
-          <div className="mi-insignia">
-            <SlidersHorizontal size={14} />
-            Centro de Gestión AutoAdmin
-          </div>
-
           <h2>
             Bienvenido a <em>AutoAdmin</em>
           </h2>
@@ -422,9 +417,12 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion }
           </p>
         </div>
 
+        {/* BUSCADOR: patente, orden de trabajo o cotización (abre una ventana con el detalle) */}
+        <BuscadorGlobal puedeVer={puedeVerModulo} onIrAModulo={onSeleccionarModulo} />
+
         {/* CUADRÍCULA DE MÓDULOS */}
         <div className="mi-grid">
-          {MODULOS.map((modulo) => {
+          {MODULOS.filter((modulo) => puedeVerModulo(modulo.nombre)).map((modulo) => {
             const Icono = modulo.icono
 
             return (

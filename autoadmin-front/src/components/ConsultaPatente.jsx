@@ -193,7 +193,10 @@ function Ficha({ campos }) {
 
 export default function ConsultaPatente({
   seccionActiva = 'consultar',
-  onCambiarSeccion
+  onCambiarSeccion,
+  // Modo ventana flotante (buscador de la pantalla de inicio): consulta sola al abrir y sin título ni formulario
+  patenteInicial = '',
+  modoModal = false
 }) {
   const [patente, setPatente] = useState('')
   const [datos, setDatos] = useState(null)
@@ -237,6 +240,11 @@ export default function ConsultaPatente({
       controladorIARef.current?.abort()
     }
   }, [])
+
+  useEffect(() => {
+    if (patenteInicial) buscarPatente(null, patenteInicial)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patenteInicial])
 
   const registrarEnHistorial = (patenteConsultada, vehiculoEncontrado, detalleError = '') => {
     const patenteLimpia = String(patenteConsultada || '').trim().toUpperCase()
@@ -1016,6 +1024,20 @@ export default function ConsultaPatente({
     <div className="aa-consulta-patente">
       {estilosComunes}
 
+      {modoModal ? (
+        <>
+          {cargando && (
+            <p className="aa-consulta-subtitulo">Consultando vehículo...</p>
+          )}
+          {!cargando && error && (
+            <div role="alert" className="aa-consulta-ia-error">
+              <AlertCircle size={18} style={{ flexShrink: 0 }} />
+              <span>{error}</span>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
       {/* ENCABEZADO */}
       <h2 className="aa-consulta-titulo">
         Consulta por patente
@@ -1076,6 +1098,8 @@ export default function ConsultaPatente({
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* DATOS Y RESULTADOS */}
       {vehiculo && (

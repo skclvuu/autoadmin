@@ -11,7 +11,6 @@ import {
   Car,
   Package,
   FileText,
-  Search,
   UsersRound,
   List,
   Contact,
@@ -19,7 +18,6 @@ import {
   ClipboardList,
   Files,
   Inbox,
-  Clock,
   PlayCircle,
   CheckCircle2,
   Boxes,
@@ -81,11 +79,13 @@ const CONFIG_MODULOS = {
       { id: 'todas', label: 'Todas las cotizaciones', icono: Files }
     ]
   },
-  'Consulta por patente': {
-    icono: Search,
+  Reportes: {
+    icono: BarChart3,
     opciones: [
-      { id: 'consultar', label: 'Consultar patente', icono: Car },
-      { id: 'realizadas', label: 'Historial de consultas', icono: Clock }
+      { id: 'ordenes', label: 'Órdenes de trabajo', icono: ClipboardList },
+      { id: 'inventario', label: 'Inventario y trazabilidad', icono: ArrowLeftRight },
+      { id: 'clientes', label: 'Clientes', icono: Contact },
+      { id: 'productos', label: 'Productos y repuestos', icono: Package }
     ]
   },
   'Gestión de Personal': {

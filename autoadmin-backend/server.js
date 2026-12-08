@@ -1548,7 +1548,10 @@ app.put('/api/ordenes/:id', async (req, res) => {
            estado = $2,
            mano_obra = COALESCE($3, mano_obra),
            id_mecanico = $4,
-           fecha_cierre = COALESCE($5, fecha_cierre),
+           fecha_cierre = CASE
+             WHEN $11::text = 'Terminado' AND estado::text <> 'Terminado' THEN COALESCE($5, CURRENT_DATE)
+             WHEN $11::text <> 'Terminado' AND estado::text = 'Terminado' THEN NULL
+             ELSE COALESCE($5, fecha_cierre) END,
            fecha_entrega = COALESCE($6, fecha_entrega),
            plazo_responsabilidad = COALESCE($7, plazo_responsabilidad),
            diagnostico_tecnico = COALESCE($10, diagnostico_tecnico),
@@ -1763,6 +1766,11 @@ app.get('/api/consulta/:patente', async (req, res) => {
     res.status(500).json({ error: 'Error interno del servidor' });
   }
 });
+
+// ==========================================
+// REPORTES (solo administrador)
+// ==========================================
+app.use('/api/reportes', soloAdmin, require('./routes/reportesRoutes'));
 
 // ==========================================
 // COTIZACIONES
