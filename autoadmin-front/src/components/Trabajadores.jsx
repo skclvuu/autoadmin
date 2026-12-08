@@ -63,6 +63,7 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
     password: ''
   })
   const [guardando, setGuardando] = useState(false)
+  const [cambiandoEstadoId, setCambiandoEstadoId] = useState(null)
 
   const cargarDatos = useCallback(async () => {
     setCargando(true)
@@ -244,14 +245,37 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
     }
   }
 
-  const eliminarTrabajador = async (id) => {
+  // En vez de borrar al trabajador se cambia su estado (Activo <-> Inactivo):
+  // así se conserva su historial de órdenes y se puede reactivar después.
+  const cambiarEstadoTrabajador = async (t, id, nuevoEstado) => {
+    setCambiandoEstadoId(id)
+    setAvisoError('')
     try {
-      const res = await fetch(`/api/trabajadores/${id}`, { method: 'DELETE' })
-      if (res.ok) {
-        await cargarDatos()
+      const res = await fetch(`/api/trabajadores/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombre: t.nombre || '',
+          rut: t.rut ? mostrarRut(t.rut) : '',
+          cargo: t.cargo || 'Mecánico',
+          correo: t.correo || '',
+          acceso: t.acceso || 'Mecánico',
+          estado: nuevoEstado
+        })
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        setAvisoError(
+          data.error ||
+            `No se pudo ${nuevoEstado === 'Inactivo' ? 'desactivar' : 'activar'} al trabajador.`
+        )
+        return
       }
-    } catch (error) {
-      console.error('Error al eliminar trabajador:', error)
+      await cargarDatos()
+    } catch {
+      setAvisoError('No se pudo conectar con el servidor.')
+    } finally {
+      setCambiandoEstadoId(null)
     }
   }
 
@@ -1106,19 +1130,23 @@ export default function Trabajadores({ seccionActiva = 'registrados' }) {
                             </button>
                             <button
                               type="button"
-                              onClick={() => eliminarTrabajador(idVal)}
+                              disabled={cambiandoEstadoId === idVal}
+                              onClick={() =>
+                                cambiarEstadoTrabajador(t, idVal, esActivo ? 'Inactivo' : 'Activo')
+                              }
                               style={{
-                                backgroundColor: '#fef2f2',
-                                border: '1px solid #fecaca',
-                                color: '#dc2626',
+                                backgroundColor: esActivo ? '#fffbeb' : '#ecfdf5',
+                                border: `1px solid ${esActivo ? '#fde68a' : '#a7f3d0'}`,
+                                color: esActivo ? '#b45309' : '#047857',
                                 padding: '5px 10px',
                                 borderRadius: '6px',
                                 fontSize: '12px',
                                 fontWeight: '600',
-                                cursor: 'pointer'
+                                cursor: cambiandoEstadoId === idVal ? 'not-allowed' : 'pointer',
+                                opacity: cambiandoEstadoId === idVal ? 0.6 : 1
                               }}
                             >
-                              Eliminar
+                              {cambiandoEstadoId === idVal ? '...' : esActivo ? 'Desactivar' : 'Activar'}
                             </button>
                           </div>
                         </td>
