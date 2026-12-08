@@ -58,6 +58,19 @@ const estadosDisponibles = (actual) => {
 
 const getIdMec = (m) => m?.id_mecanico ?? m?.id_usuario ?? m?.id
 
+// El personal de recepción no hace reparaciones: no se puede asignar a una OT.
+// El listado de /api/mecanicos trae también a recepción (columna "Acceso"/"Cargo"),
+// así que se excluye por cualquiera de esos campos.
+const CAMPOS_ROL_PERSONAL = ['acceso', 'rol', 'rol_usuario', 'tipo_acceso', 'tipo_usuario', 'perfil', 'cargo']
+const esRecepcionista = (m) =>
+  CAMPOS_ROL_PERSONAL.some((campo) =>
+    String(m?.[campo] ?? '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .includes('recep')
+  )
+
 const normalizarMecanicosOrden = (orden) => {
   if (Array.isArray(orden?.mecanicos) && orden.mecanicos.length > 0) {
     return orden.mecanicos
@@ -392,6 +405,9 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
       }
     })
   }
+
+  // Solo personal de taller se puede asignar a una OT (la lista completa se usa para mostrar nombres)
+  const mecanicosAsignables = mecanicos.filter((m) => !esRecepcionista(m))
 
   const ordenesCandidatasRepuestos = ordenes.filter((o) => {
     const q = normalizar(busquedaOrdenRepuesto).replace(/^#/, '')
@@ -1186,7 +1202,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                 <div style={{ flex: 1, minWidth: '180px' }}>
                   <MecanicoSelect
                     name="mecanico_draft"
-                    mecanicos={mecanicos}
+                    mecanicos={mecanicosAsignables}
                     value={datosEditados.mecanico_draft}
                     onChange={manejarCambioEdicion}
                     style={inputStyle}
@@ -1796,7 +1812,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                 <div style={{ flex: 1 }}>
                   <MecanicoSelect
                     name="mecanico_draft"
-                    mecanicos={mecanicos}
+                    mecanicos={mecanicosAsignables}
                     value={formulario.mecanico_draft}
                     onChange={manejarCambio}
                     required={formulario.mecanicos.length === 0}
