@@ -1917,11 +1917,17 @@ export default function ChatbotAdministrativo({ user, ocultarBoton = false }) {
   const generacionRef = useRef(0)
   const contadorRef = useRef(0)
 
-  const rol = String(user?.rol || '').trim().toLowerCase()
+  // Sin tildes: "Recepción" y "recepcion" cuentan igual
+  const rol = String(user?.rol || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
 
   const autorizado =
     rol === 'administrador' ||
-    rol === 'secretaria'
+    rol === 'secretaria' ||
+    rol === 'recepcion'
 
   const esAdministrador = rol === 'administrador'
 

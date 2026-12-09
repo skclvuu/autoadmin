@@ -15,6 +15,7 @@ import {
   ShieldCheck
 } from 'lucide-react'
 import BuscadorGlobal from './BuscadorGlobal'
+import { puedeVerModuloPorRol } from './permisos'
 
 // Misma clave que la página pública y el login: el tema se mantiene en todo el sistema
 const CLAVE_TEMA = 'temaMenuAutoAdmin'
@@ -215,13 +216,15 @@ const ESTILOS = `
 .mi-sesion svg { color: #059669; flex-shrink: 0; }
 
 /* ---------- Cuadrícula: 2 columnas en celular ---------- */
+/* Flex con filas centradas: si sobran tarjetas, la última fila queda centrada y no pegada a la izquierda */
 .mi-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  --gap: 12px;
+  display: flex; flex-wrap: wrap; justify-content: center;
+  gap: var(--gap);
 }
 .mi-card {
   --c: #2563eb;
+  flex: 0 0 calc((100% - var(--gap)) / 2);
   position: relative; overflow: hidden;
   min-height: 180px;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -290,7 +293,7 @@ const ESTILOS = `
 
 /* ---------- Celulares muy angostos (< 360px) ---------- */
 @media (max-width: 360px) {
-  .mi-grid { gap: 8px; }
+  .mi-grid { --gap: 8px; }
   .mi-card { min-height: 160px; padding: 12px 8px; }
   .mi-icono { height: 46px; width: 46px; }
   .mi-card-desc { display: none; }
@@ -298,7 +301,7 @@ const ESTILOS = `
 
 /* ---------- Tablet: tarjetas más grandes, aún 2 columnas ---------- */
 @media (min-width: 600px) {
-  .mi-grid { gap: 16px; }
+  .mi-grid { --gap: 16px; }
   .mi-card { min-height: 200px; padding: 22px 14px; gap: 10px; }
   .mi-icono { height: 64px; width: 64px; border-radius: 16px; }
   .mi-icono svg { width: 28px; height: 28px; }
@@ -308,8 +311,8 @@ const ESTILOS = `
 
 /* ---------- Escritorio: 4 columnas (8 módulos = 2 filas exactas) ---------- */
 @media (min-width: 900px) {
-  .mi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
-  .mi-card { min-height: 220px; padding: 24px 16px; gap: 12px; }
+  .mi-grid { --gap: 20px; }
+  .mi-card { flex-basis: calc((100% - (var(--cols, 4) - 1) * var(--gap)) / var(--cols, 4)); min-height: 220px; padding: 24px 16px; gap: 12px; }
   .mi-icono { height: 72px; width: 72px; border-radius: 18px; }
   .mi-icono svg { width: 32px; height: 32px; }
   .mi-card-nombre { font-size: 15px; }
@@ -317,8 +320,8 @@ const ESTILOS = `
 
 /* Celular en horizontal: menos alto */
 @media (max-height: 480px) and (orientation: landscape) {
-  .mi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .mi-card { min-height: 150px; }
+  .mi-grid { --gap: 12px; }
+  .mi-card { flex-basis: calc((100% - 3 * var(--gap)) / 4); min-height: 150px; }
   .mi-card-desc { display: none; }
 }
 
@@ -332,6 +335,14 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion, 
 
   const colores = TEMAS[tema]
   const esOscuro = tema === 'oscuro'
+
+  // Lo que indique el padre (puedeVerModulo) Y lo que permita el rol de la sesión
+  const puedeVer = (nombreModulo) =>
+    puedeVerModulo(nombreModulo) && puedeVerModuloPorRol(user, nombreModulo)
+
+  // Columnas en escritorio según cuántas tarjetas hay: 8 -> 4 y 4, 5 -> 3 y 2 (centradas), etc.
+  const modulosVisibles = MODULOS.filter((modulo) => puedeVer(modulo.nombre))
+  const columnas = modulosVisibles.length <= 4 ? 4 : modulosVisibles.length <= 6 ? 3 : 4
 
   const alternarTema = () => {
     const nuevo = esOscuro ? 'claro' : 'oscuro'
@@ -418,11 +429,11 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion, 
         </div>
 
         {/* BUSCADOR: patente, orden de trabajo o cotización (abre una ventana con el detalle) */}
-        <BuscadorGlobal puedeVer={puedeVerModulo} onIrAModulo={onSeleccionarModulo} />
+        <BuscadorGlobal puedeVer={puedeVer} onIrAModulo={onSeleccionarModulo} />
 
         {/* CUADRÍCULA DE MÓDULOS */}
-        <div className="mi-grid">
-          {MODULOS.filter((modulo) => puedeVerModulo(modulo.nombre)).map((modulo) => {
+        <div className="mi-grid" style={{ '--cols': columnas }}>
+          {modulosVisibles.map((modulo) => {
             const Icono = modulo.icono
 
             return (
