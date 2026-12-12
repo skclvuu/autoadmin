@@ -13,7 +13,8 @@ import {
   LogOut,
   ArrowRight,
   ShieldCheck,
-  Store
+  Store,
+  HelpCircle
 } from 'lucide-react'
 import BuscadorGlobal from './BuscadorGlobal'
 import { puedeVerModuloPorRol } from './permisos'
@@ -334,7 +335,7 @@ const ESTILOS = `
 }
 `
 
-export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion, puedeVerModulo = () => true }) {
+export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion, onIniciarTutorial, puedeVerModulo = () => true }) {
   const [tema, setTema] = useState(leerTemaInicial)
 
   const colores = TEMAS[tema]
@@ -388,7 +389,7 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion, 
             </div>
           </div>
 
-          <div className="mi-acciones">
+          <div className="mi-acciones" data-tour="acciones">
             {puedeVer('Mi taller') && (
               <button
                 type="button"
@@ -398,6 +399,19 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion, 
               >
                 <Store size={16} />
                 <span>Mi taller</span>
+              </button>
+            )}
+
+            {onIniciarTutorial && (
+              <button
+                type="button"
+                className="mi-icono-btn"
+                data-tour="tutorial"
+                onClick={onIniciarTutorial}
+                title="Ver tutorial"
+                aria-label="Ver tutorial"
+              >
+                <HelpCircle size={18} />
               </button>
             )}
 
@@ -445,10 +459,12 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion, 
         </div>
 
         {/* BUSCADOR: patente, orden de trabajo o cotización (abre una ventana con el detalle) */}
-        <BuscadorGlobal puedeVer={puedeVer} onIrAModulo={onSeleccionarModulo} />
+        <div data-tour="buscador">
+          <BuscadorGlobal puedeVer={puedeVer} onIrAModulo={onSeleccionarModulo} />
+        </div>
 
         {/* CUADRÍCULA DE MÓDULOS */}
-        <div className="mi-grid" style={{ '--cols': columnas }}>
+        <div className="mi-grid" data-tour="modulos" style={{ '--cols': columnas }}>
           {modulosVisibles.map((modulo) => {
             const Icono = modulo.icono
 

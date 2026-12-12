@@ -1,6 +1,6 @@
 import './authFetch'
 import { useState, useEffect, useRef } from 'react'
-import { AlertTriangle, X, Moon, Sun, MessageCircle } from 'lucide-react'
+import { AlertTriangle, X, Moon, Sun, MessageCircle, HelpCircle } from 'lucide-react'
 import MenuInicio from './components/MenuInicio'
 import MenuLateralModulo from './components/MenuLateralModulo'
 import Dashboard from './components/Dashboard'
@@ -15,6 +15,8 @@ import Reportes from './components/Reportes'
 import ChatbotAdministrativo from './components/ChatbotAdministrativo'
 import LandingSeguimiento from './components/LandingSeguimiento'
 import ConfiguracionTaller from './components/ConfiguracionTaller'
+import { iniciarTutorial, cerrarTutorial } from './tutorial'
+import { construirPasosTutorial } from './tutorialPasos'
 
 const MODULOS_POR_ROL = {
   administrador: [
@@ -358,6 +360,57 @@ function App() {
     String(user?.rol || '').trim().toLowerCase()
   )
 
+  // ---------- TUTORIAL GUIADO ----------
+  // Navega usando vistaRef (siempre actualizado) para que los pasos del recorrido
+  // no dependan de valores viejos de vistaActual.
+  const irATutorial = (nombre) => {
+    const destino = nombre || null
+    if ((vistaRef.current || null) === destino) return
+    if (destino && !tienePermisoModulo(user?.rol, destino)) return
+    window.history.pushState({ vista: destino }, '')
+    setVistaActual(destino)
+  }
+
+  const iniciarRecorrido = () => {
+    const origen = vistaRef.current || null
+    iniciarTutorial(
+      construirPasosTutorial({
+        modulos: modulosVisiblesMenu,
+        irA: irATutorial,
+        origen,
+        puedeUsarChatbot,
+        tieneMiTaller: tienePermisoModulo(user?.rol, 'Mi taller')
+      }),
+      { alTerminar: () => irATutorial(origen) } // al terminar o salir, vuelve a donde estabas
+    )
+  }
+
+  // La primera vez que el usuario llega al menú de inicio, se muestra el recorrido una sola vez
+  useEffect(() => {
+    if (!user || vistaActual) return
+    const clave = `autoadmin_tutorial_visto_${user.id_usuario ?? user.id ?? user.rol ?? 'u'}`
+    try {
+      if (localStorage.getItem(clave)) return
+    } catch {
+      return
+    }
+    const temporizador = setTimeout(() => {
+      try {
+        localStorage.setItem(clave, '1')
+      } catch {
+        // Ignorar errores de almacenamiento
+      }
+      iniciarRecorrido()
+    }, 1200)
+    return () => clearTimeout(temporizador)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, vistaActual])
+
+  // Si se cierra la sesión con el recorrido abierto, se cierra también
+  useEffect(() => {
+    if (!user) cerrarTutorial()
+  }, [user])
+
   // ---------- SIN SESIÓN ----------
   if (!user) {
     // Login del personal (se abre desde "Acceso personal")
@@ -387,6 +440,7 @@ function App() {
           onSeleccionarModulo={seleccionarVista}
           onCerrarSesion={handleLogout}
           puedeVerModulo={(nombre) => tienePermisoModulo(user?.rol, nombre)}
+          onIniciarTutorial={iniciarRecorrido}
         />
         <ChatbotAdministrativo user={user} />
       </>
@@ -411,12 +465,13 @@ function App() {
       />
 
       {/* Contenido del módulo */}
-      <main className="main-content" style={{ flex: 1, minWidth: 0 }}>
+      <main className="main-content" data-tour="contenido" style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', margin: '-18px 0 14px 0' }}>
         <style>{`@media (max-width: 480px) { .btn-ia-texto { display: none; } }`}</style>
         {puedeUsarChatbot && (
           <button
             type="button"
+            data-tour="asistente-ia"
             onClick={() => window.dispatchEvent(new Event('autoadmin-ia:alternar'))}
             title="Abrir asistente AutoAdmin IA"
             aria-label="Abrir asistente AutoAdmin IA"
@@ -441,6 +496,28 @@ function App() {
         )}
         <button
           type="button"
+          data-tour="tutorial"
+          onClick={iniciarRecorrido}
+          title="Ver tutorial"
+          aria-label="Ver tutorial"
+          style={{
+            width: '36px',
+            height: '36px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: '10px',
+            border: '1px solid var(--border-color)',
+            backgroundColor: 'var(--bg-card)',
+            color: 'var(--text-muted)',
+            cursor: 'pointer'
+          }}
+        >
+          <HelpCircle size={18} />
+        </button>
+        <button
+          type="button"
+          data-tour="tema"
           onClick={alternarTema}
           title={tema === 'oscuro' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
           aria-label={tema === 'oscuro' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}

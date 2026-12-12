@@ -267,7 +267,7 @@ export default function MenuLateralModulo({
     const activoDirecto = unica && esActual && opcionActiva === cfg.opciones[0].id
 
     return (
-      <div key={nombre}>
+      <div key={nombre} data-tour={`modulo-${nombre}`}>
         <button
           type="button"
           onClick={() => alternarModulo(nombre)}
@@ -367,6 +367,7 @@ export default function MenuLateralModulo({
       {esMovil && !abierto && (
         <button
           type="button"
+          data-tour="menu-toggle"
           onClick={() => setAbierto(true)}
           aria-label="Abrir menú"
           aria-expanded={abierto}
@@ -407,6 +408,7 @@ export default function MenuLateralModulo({
       )}
 
       <aside
+        data-tour="menu-lateral"
         aria-label={jerarquico ? 'Menú principal' : `Menú de ${modulo}`}
         style={{
           flexShrink: 0,
@@ -451,6 +453,7 @@ export default function MenuLateralModulo({
 
           <button
             type="button"
+            data-tour="menu-cerrar"
             onClick={() =>
               esMovil ? setAbierto(false) : setColapsado((prev) => !prev)
             }
@@ -498,6 +501,7 @@ export default function MenuLateralModulo({
 
         <button
           type="button"
+          data-tour="volver-inicio"
           onClick={volver}
           title={mostrarCompacto ? 'Volver al inicio' : undefined}
           style={{
