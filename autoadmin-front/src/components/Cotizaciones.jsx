@@ -65,6 +65,14 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
 
   // Envío de cotizaciones por correo + aviso no invasivo
   const [enviandoId, setEnviandoId] = useState(null)
+  const [vistaPrevia, setVistaPrevia] = useState(null)
+  const pedidoVistaRef = useRef(0)
+
+  // Libera el PDF de memoria al cerrar la ventana
+  useEffect(() => {
+    const url = vistaPrevia?.url
+    if (url) return () => URL.revokeObjectURL(url)
+  }, [vistaPrevia?.url])
   const [notificacion, setNotificacion] = useState(null)
   const temporizadorAviso = useRef(null)
 
@@ -233,499 +241,21 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
     }
   }
 
-  const buscarDatosClienteExtra = async (coti) => {
-    const vehLocal = vehiculos.find(
-      (v) => String(v.patente || '').trim().toUpperCase() === String(coti.patente || '').trim().toUpperCase()
-    )
-
-    let extra = {
-      nombre: coti.nombre_cliente || vehLocal?.nombre_cliente || 'Cliente sin registrar',
-      rut: coti.rut || coti.cliente_rut || vehLocal?.rut || vehLocal?.cliente_rut || '',
-      telefono: coti.telefono || coti.cliente_telefono || vehLocal?.telefono || vehLocal?.cliente_telefono || '',
-      email: coti.email || coti.correo || coti.cliente_email || vehLocal?.email || vehLocal?.correo || '',
-      direccion: coti.direccion || coti.cliente_direccion || vehLocal?.direccion || vehLocal?.cliente_direccion || ''
-    }
-
-    if (coti.patente && (!extra.rut || !extra.telefono || !extra.email)) {
-      try {
-        const res = await fetch(`/api/patente/${encodeURIComponent(String(coti.patente).trim())}`)
-        if (res.ok) {
-          const data = await res.json()
-          const cli = data?.cliente
-          if (cli) {
-            extra = {
-              nombre: cli.nombre || cli.nombre_razon_social || extra.nombre,
-              rut: cli.rut || extra.rut,
-              telefono: cli.telefono || extra.telefono,
-              email: cli.email || cli.correo || extra.email,
-              direccion: cli.direccion || extra.direccion
-            }
-          }
-        }
-      } catch {
-        // Ignorar si la consulta adicional no responde
-      }
-    }
-
-    return extra
-  }
-
-  const parsearDetalleCotizacion = (coti, netoFallback) => {
-    const raw = String(coti.detalle || '').trim()
-    const partes = raw.split('|').map((p) => p.trim()).filter(Boolean)
-
-    let servicioPrincipal = 'Servicio automotriz'
-    let notaObservacion = ''
-    const items = []
-
-    const extraerMonto = (txt) => {
-      const limpio = String(txt || '').replace(/[^0-9]/g, '')
-      return Number(limpio) || 0
-    }
-
-    partes.forEach((parte, index) => {
-      if (index === 0 && !parte.includes(':')) {
-        servicioPrincipal = parte
-        return
-      }
-
-      if (/^mo\s*:/i.test(parte)) {
-        const val = extraerMonto(parte)
-        if (val > 0) {
-          items.push({
-            descripcion: 'mano de obra',
-            cantidad: 1,
-            unitario: val,
-            subtotal: val
-          })
-        }
-        return
-      }
-
-      if (/^repuestos\s*:/i.test(parte)) {
-        const val = extraerMonto(parte)
-        if (val > 0) {
-          items.push({
-            descripcion: 'repuestos',
-            cantidad: 1,
-            unitario: val,
-            subtotal: val
-          })
-        }
-        return
-      }
-
-      if (/^otros\s*:/i.test(parte)) {
-        const val = extraerMonto(parte)
-        if (val > 0) {
-          items.push({
-            descripcion: 'otros costos',
-            cantidad: 1,
-            unitario: val,
-            subtotal: val
-          })
-        }
-        return
-      }
-
-      if (/^nota\s*:/i.test(parte)) {
-        notaObservacion = parte.replace(/^nota\s*:/i, '').trim()
-        return
-      }
-
-      if (index === 0) {
-        servicioPrincipal = parte
-      }
-    })
-
-    if (items.length === 0) {
-      items.push({
-        descripcion: servicioPrincipal || raw || 'Servicio automotriz',
-        cantidad: 1,
-        unitario: netoFallback,
-        subtotal: netoFallback
-      })
-    }
-
-    return {
-      servicioPrincipal: servicioPrincipal.toLowerCase(),
-      notaObservacion: notaObservacion || 'Sin observaciones adicionales.',
-      items
-    }
-  }
-
+  // Mismo PDF que se adjunta al correo (lo genera el servidor)
   const generarPDF = async (coti) => {
-    const totalNum = Number(coti.total) || 0
-    const netoCalc = Math.round(totalNum / 1.19)
-    const ivaCalc = totalNum - netoCalc
-
-    const fechaObj = coti.fecha_emision ? new Date(coti.fecha_emision) : new Date()
-    const fechaLarga = Number.isNaN(fechaObj.getTime())
-      ? '-'
-      : fechaObj.toLocaleDateString('es-CL', {
-          day: 'numeric',
-          month: 'long',
-          year: 'numeric'
-        })
-
-    const clienteExtra = await buscarDatosClienteExtra(coti)
-    const { servicioPrincipal, notaObservacion, items } = parsearDetalleCotizacion(coti, netoCalc)
-    const logoUrl = `${window.location.origin}/logo-taller.jpeg`
-
-    const filasItemsHtml = items
-      .map(
-        (it) => `
-        <tr>
-          <td>${it.descripcion}</td>
-          <td class="center">${it.cantidad}</td>
-          <td class="right">$${Number(it.unitario).toLocaleString('es-CL')}</td>
-          <td class="right bold">$${Number(it.subtotal).toLocaleString('es-CL')}</td>
-        </tr>
-      `
-      )
-      .join('')
-
-    const datosClienteHtml = [
-      `<div class="meta-item"><strong>Nombre:</strong> ${clienteExtra.nombre || '-'}</div>`,
-      clienteExtra.rut ? `<div class="meta-item"><strong>RUT:</strong> ${clienteExtra.rut}</div>` : '',
-      clienteExtra.telefono ? `<div class="meta-item"><strong>Teléfono:</strong> ${clienteExtra.telefono}</div>` : '',
-      clienteExtra.email ? `<div class="meta-item"><strong>Correo:</strong> ${clienteExtra.email}</div>` : '',
-      clienteExtra.direccion ? `<div class="meta-item"><strong>Dirección:</strong> ${clienteExtra.direccion}</div>` : ''
-    ]
-      .filter(Boolean)
-      .join('')
-
-    const html = `
-      <!DOCTYPE html>
-      <html lang="es">
-        <head>
-          <meta charset="UTF-8" />
-          <title>Cotización #${coti.id_cotizacion}</title>
-          <style>
-            @page { size: letter; margin: 10mm 14mm; }
-            * { box-sizing: border-box; }
-            body {
-              font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
-              margin: 0;
-              padding: 0;
-              color: #1e293b;
-              background: #ffffff;
-              -webkit-print-color-adjust: exact;
-              print-color-adjust: exact;
-            }
-            .sheet {
-              width: 100%;
-              max-width: 760px;
-              margin: 0 auto;
-              display: flex;
-              flex-direction: column;
-              gap: 14px;
-            }
-            .header-row {
-              display: flex;
-              justify-content: space-between;
-              align-items: flex-start;
-              gap: 16px;
-              margin-bottom: 10px;
-            }
-            .brand-left {
-              display: flex;
-              align-items: flex-start;
-              gap: 12px;
-            }
-            .logo-img {
-              width: 76px;
-              height: 56px;
-              object-fit: cover;
-              border-radius: 6px;
-              background: #0f172a;
-              border: 1px solid #fecaca;
-              flex-shrink: 0;
-            }
-            .brand-name {
-              margin: 0;
-              font-size: 24px;
-              font-weight: 800;
-              color: #b91c1c;
-              line-height: 1.1;
-            }
-            .brand-sub {
-              margin: 4px 0 2px 0;
-              font-size: 12.5px;
-              font-weight: 700;
-              color: #1e293b;
-            }
-            .brand-desc {
-              margin: 0;
-              font-size: 11.5px;
-              color: #475569;
-            }
-            .quote-box {
-              width: 230px;
-              border: 1.5px solid #dc2626;
-              padding: 9px 12px;
-              text-align: center;
-              background: #ffffff;
-              flex-shrink: 0;
-            }
-            .quote-title {
-              font-size: 11px;
-              font-weight: 800;
-              color: #b91c1c;
-              letter-spacing: 0.04em;
-            }
-            .quote-num {
-              font-size: 20px;
-              font-weight: 800;
-              color: #dc2626;
-              margin: 3px 0;
-            }
-            .quote-note {
-              font-size: 9.5px;
-              font-weight: 700;
-              color: #b91c1c;
-              letter-spacing: 0.03em;
-            }
-            .divider {
-              border: none;
-              border-top: 1px solid #fca5a5;
-              margin: 0 0 8px 0;
-            }
-            .date-line {
-              text-align: right;
-              font-size: 11.5px;
-              font-weight: 700;
-              color: #0f172a;
-              margin-bottom: 14px;
-            }
-            .two-cols {
-              display: grid;
-              grid-template-columns: 1fr 1fr;
-              gap: 24px;
-              margin-bottom: 16px;
-            }
-            .col-heading {
-              margin: 0 0 8px 0;
-              font-size: 11.5px;
-              font-weight: 800;
-              color: #b91c1c;
-              text-transform: uppercase;
-              letter-spacing: 0.03em;
-            }
-            .meta-item {
-              font-size: 12px;
-              color: #1e293b;
-              margin-bottom: 4px;
-            }
-            .meta-item strong {
-              color: #0f172a;
-            }
-            table.items-table {
-              width: 100%;
-              border-collapse: collapse;
-              margin-bottom: 16px;
-              border: 1px solid #fecaca;
-            }
-            table.items-table thead tr.banner-row th {
-              background: #991b1b;
-              color: #ffffff;
-              font-size: 11.5px;
-              font-weight: 700;
-              text-align: center;
-              padding: 7px 10px;
-              letter-spacing: 0.04em;
-            }
-            table.items-table thead tr.cols-row th {
-              background: #fef2f2;
-              color: #991b1b;
-              font-size: 11.5px;
-              font-weight: 700;
-              padding: 7px 10px;
-              border: 1px solid #fecaca;
-              text-align: left;
-            }
-            table.items-table thead tr.cols-row th.center { text-align: center; }
-            table.items-table thead tr.cols-row th.right { text-align: right; }
-            table.items-table tbody td {
-              padding: 8px 10px;
-              font-size: 12px;
-              border: 1px solid #fecaca;
-              color: #1e293b;
-            }
-            table.items-table tbody td.center { text-align: center; }
-            table.items-table tbody td.right { text-align: right; white-space: nowrap; }
-            table.items-table tbody td.bold { font-weight: 700; color: #0f172a; }
-            .obs-box {
-              border: 1px solid #fecaca;
-              padding: 12px 16px 18px 16px;
-              background: #ffffff;
-              margin-bottom: 4px;
-              break-inside: avoid;
-            }
-            .obs-title {
-              text-align: center;
-              font-size: 11.5px;
-              font-weight: 800;
-              color: #0f172a;
-              margin-bottom: 8px;
-              letter-spacing: 0.03em;
-            }
-            .obs-body {
-              margin: 0;
-              font-size: 12px;
-              color: #1e293b;
-              line-height: 1.45;
-            }
-            .bottom-section {
-              display: flex;
-              justify-content: space-between;
-              align-items: flex-end;
-              gap: 20px;
-              padding-top: 8px;
-              break-inside: avoid;
-              page-break-inside: avoid;
-            }
-            .legal-note {
-              font-size: 11px;
-              color: #334155;
-              line-height: 1.5;
-            }
-            .legal-note strong {
-              color: #0f172a;
-            }
-            table.totals-table {
-              width: 235px;
-              border-collapse: collapse;
-              border: 1px solid #fecaca;
-              flex-shrink: 0;
-            }
-            table.totals-table td {
-              padding: 7px 11px;
-              font-size: 12px;
-              border-bottom: 1px solid #fecaca;
-              color: #0f172a;
-            }
-            table.totals-table td.label {
-              font-weight: 700;
-            }
-            table.totals-table td.val {
-              text-align: right;
-              font-weight: 700;
-              white-space: nowrap;
-            }
-            table.totals-table tr.total-final td {
-              background: #991b1b;
-              color: #ffffff;
-              font-weight: 800;
-              font-size: 12.5px;
-              border-bottom: none;
-            }
-          </style>
-        </head>
-        <body>
-          <div class="sheet">
-            <div>
-              <div class="header-row">
-                <div class="brand-left">
-                  <img
-                    src="${logoUrl}"
-                    alt="Logo Taller"
-                    class="logo-img"
-                    onerror="this.style.display='none'"
-                  />
-                  <div>
-                    <h1 class="brand-name">AutoAdmin</h1>
-                    <p class="brand-sub">Taller mecánico</p>
-                    <p class="brand-desc">Gestión de servicios automotrices</p>
-                  </div>
-                </div>
-
-                <div class="quote-box">
-                  <div class="quote-title">COTIZACIÓN</div>
-                  <div class="quote-num">N° ${coti.id_cotizacion}</div>
-                  <div class="quote-note">DOCUMENTO NO TRIBUTARIO</div>
-                </div>
-              </div>
-
-              <hr class="divider" />
-              <div class="date-line">Fecha: ${fechaLarga}</div>
-
-              <div class="two-cols">
-                <div>
-                  <h3 class="col-heading">DATOS DEL CLIENTE</h3>
-                  ${datosClienteHtml}
-                </div>
-
-                <div>
-                  <h3 class="col-heading">INFORMACIÓN DEL SERVICIO</h3>
-                  <div class="meta-item"><strong>Patente:</strong> ${coti.patente || '-'}</div>
-                  <div class="meta-item"><strong>Estado:</strong> ${coti.estado || 'Emitida'}</div>
-                  <div class="meta-item"><strong>Servicio:</strong> ${servicioPrincipal}</div>
-                </div>
-              </div>
-
-              <table class="items-table">
-                <thead>
-                  <tr class="banner-row">
-                    <th colspan="4">DETALLE DE ÍTEMS Y SERVICIOS</th>
-                  </tr>
-                  <tr class="cols-row">
-                    <th>Descripción</th>
-                    <th class="center" style="width: 110px;">Cantidad</th>
-                    <th class="right" style="width: 140px;">Precio unitario</th>
-                    <th class="right" style="width: 140px;">Subtotal</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${filasItemsHtml}
-                </tbody>
-              </table>
-
-              <div class="obs-box">
-                <div class="obs-title">OBSERVACIONES</div>
-                <p class="obs-body">${notaObservacion}</p>
-              </div>
-            </div>
-
-            <div class="bottom-section">
-              <div class="legal-note">
-                <div><strong>AutoAdmin - Cotización de servicio</strong></div>
-                <div>Documento referencial de presupuesto.</div>
-                <div>No constituye factura ni comprobante de pago.</div>
-              </div>
-
-              <table class="totals-table">
-                <tbody>
-                  <tr>
-                    <td class="label">MONTO NETO</td>
-                    <td class="val">$${netoCalc.toLocaleString('es-CL')}</td>
-                  </tr>
-                  <tr>
-                    <td class="label">IVA 19%</td>
-                    <td class="val">$${ivaCalc.toLocaleString('es-CL')}</td>
-                  </tr>
-                  <tr class="total-final">
-                    <td class="label">MONTO TOTAL</td>
-                    <td class="val">$${totalNum.toLocaleString('es-CL')}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <script>
-            window.onload = function() {
-              setTimeout(function() { window.print(); }, 250);
-            };
-          </script>
-        </body>
-      </html>
-    `
-
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    window.open(url, '_blank', 'noopener,noreferrer')
-    setTimeout(() => URL.revokeObjectURL(url), 10000)
+    // La pestaña se abre antes de esperar, para que el navegador no la bloquee
+    const ventana = window.open('', '_blank')
+    try {
+      const res = await fetch(`/api/cotizaciones/${coti.id_cotizacion}/pdf`)
+      if (!res.ok) throw new Error()
+      const url = URL.createObjectURL(await res.blob())
+      if (ventana) ventana.location.href = url
+      else window.location.assign(url)
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch {
+      ventana?.close()
+      mostrarNotificacion('error', 'No se pudo generar el PDF. Intenta de nuevo.')
+    }
   }
 
   const mostrarNotificacion = (tipo, texto) => {
@@ -767,6 +297,31 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
     } finally {
       setEnviandoId(null)
     }
+  }
+
+  const abrirVistaPrevia = async (coti) => {
+    const pedido = ++pedidoVistaRef.current
+    setVistaPrevia({ coti })
+    try {
+      const res = await fetch(`/api/cotizaciones/${coti.id_cotizacion}/pdf`)
+      if (!res.ok) throw new Error()
+      const blob = await res.blob()
+      // Si la ventana se cerró mientras cargaba, se descarta
+      if (pedido !== pedidoVistaRef.current) return
+      setVistaPrevia({ coti, url: URL.createObjectURL(blob) })
+    } catch {
+      if (pedido === pedidoVistaRef.current) setVistaPrevia({ coti, error: true })
+    }
+  }
+
+  const cerrarVistaPrevia = () => {
+    pedidoVistaRef.current++
+    setVistaPrevia(null)
+  }
+
+  const confirmarEnvio = async () => {
+    await enviarPorCorreo(vistaPrevia.coti)
+    cerrarVistaPrevia()
   }
 
   const normalizarEstado = (valor) => String(valor || '').trim().toLowerCase()
@@ -1150,7 +705,7 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
                             </button>
                             <button
                               type="button"
-                              onClick={() => enviarPorCorreo(coti)}
+                              onClick={() => abrirVistaPrevia(coti)}
                               disabled={enviandoId === coti.id_cotizacion}
                               title="Enviar por correo al cliente"
                               style={{ backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '8px 10px', borderRadius: '4px', cursor: enviandoId === coti.id_cotizacion ? 'wait' : 'pointer', opacity: enviandoId === coti.id_cotizacion ? 0.7 : 1, fontSize: '11px', fontWeight: 'bold' }}
@@ -1197,6 +752,43 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
           )}
         </>
       )}
+    </div>
+  )
+
+  const modalVista = vistaPrevia && (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Vista previa del correo"
+      onKeyDown={(e) => e.key === 'Escape' && !enviandoId && cerrarVistaPrevia()}
+      style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(15, 23, 42, 0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}
+    >
+      <div style={{ background: 'var(--bg-card)', color: 'var(--text-main)', borderRadius: 12, padding: 16, width: '100%', maxWidth: 760, height: '92vh', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <strong>Enviar cotización #{vistaPrevia.coti.id_cotizacion}</strong>
+        <div style={{ fontSize: 13, overflowWrap: 'anywhere' }}>
+          {vistaPrevia.coti.email
+            ? <>Para: <strong>{vistaPrevia.coti.email}</strong> ({vistaPrevia.coti.nombre_cliente})</>
+            : 'Este cliente no tiene correo registrado.'}
+        </div>
+        <div style={{ flex: 1, minHeight: 0 }}>
+          {vistaPrevia.url
+            ? <iframe title="PDF de la cotización" src={vistaPrevia.url} style={{ width: '100%', height: '100%', border: '1px solid var(--border-color)' }} />
+            : <p role="status">{vistaPrevia.error ? 'No se pudo generar la vista previa. Cierra e intenta de nuevo.' : 'Generando PDF...'}</p>}
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>
+          {vistaPrevia.url && (
+            <a href={vistaPrevia.url} target="_blank" rel="noreferrer" style={{ marginRight: 'auto', color: '#3b82f6', fontSize: 13 }}>
+              Abrir PDF
+            </a>
+          )}
+          <button type="button" autoFocus onClick={cerrarVistaPrevia} disabled={!!enviandoId} style={{ padding: '10px 16px', borderRadius: 8, border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-main)', cursor: 'pointer' }}>
+            Cancelar
+          </button>
+          <button type="button" onClick={confirmarEnvio} disabled={!vistaPrevia.url || !vistaPrevia.coti.email || !!enviandoId} style={{ padding: '10px 16px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: !vistaPrevia.url || !vistaPrevia.coti.email || enviandoId ? 0.6 : 1 }}>
+            {enviandoId ? 'Enviando...' : 'Enviar correo'}
+          </button>
+        </div>
+      </div>
     </div>
   )
 
@@ -1413,6 +1005,7 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
       <>
         {avisoFlotante}
         {modalEdicion}
+        {modalVista}
         <p style={{ color: 'var(--text-muted)', margin: '0 0 32px 0' }}>
           Consulta y seguimiento de cotizaciones por estado en AutoAdmin
         </p>
@@ -1430,6 +1023,7 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
       {renderTablaCotizaciones(false)}
       {avisoFlotante}
       {modalEdicion}
+      {modalVista}
     </>
   )
 }

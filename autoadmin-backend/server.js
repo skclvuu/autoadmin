@@ -494,8 +494,11 @@ async function sincronizarRepuestosOt(client, idTaller, idOt, idUsuario, body, {
 // SEGURIDAD Y MIDDLEWARES GLOBALES
 // ==========================================
 app.set('trust proxy', 1);
-app.use(helmet());
+// frame-src blob: permite mostrar la vista previa del PDF
+app.use(helmet({ contentSecurityPolicy: { directives: { 'frame-src': ["'self'", 'blob:'] } } }));
 app.use(corsConfig);
+// El logo del taller necesita un límite mayor (va antes del general)
+app.use('/api/taller', express.json({ limit: '1mb' }));
 app.use(express.json({ limit: '100kb' }));
 app.use('/api', limiteGeneral);
 
@@ -1773,6 +1776,11 @@ app.get('/api/consulta/:patente', async (req, res) => {
 app.use('/api/reportes', soloAdmin, require('./routes/reportesRoutes'));
 
 // ==========================================
+// DATOS DEL TALLER (solo administrador)
+// ==========================================
+app.use('/api/taller', require('./routes/tallerRoutes')(soloAdmin, normalizarRut));
+
+// ==========================================
 // COTIZACIONES
 // ==========================================
 app.get('/api/cotizaciones', async (req, res) => {
@@ -1801,8 +1809,9 @@ app.post('/api/cotizaciones', async (req, res) => {
   try {
     const { id_vehiculo, vehiculo_temporal, detalle, total, estado } = req.body;
     const result = await db.query(
-      `INSERT INTO cotizacion (id_vehiculo, vehiculo_temporal, detalle, total, estado, id_taller)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO cotizacion (id_vehiculo, vehiculo_temporal, detalle, total, estado, id_taller, datos_taller)
+       VALUES ($1, $2, $3, $4, $5, $6,
+         (SELECT to_jsonb(t) - 'logo' FROM taller_config t WHERE t.id_taller = $6))
        RETURNING *`,
       [id_vehiculo || null, vehiculo_temporal || null, detalle, total || 0, estado || 'Borrador', req.idTaller]
     );
@@ -1882,7 +1891,7 @@ app.delete('/api/cotizaciones/:id', soloAdmin, async (req, res) => {
 const correoConfigurado = () =>
   Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
 
-const enviarCorreoApi = async ({ to, subject, html, pdfBuffer, filename }) => {
+const enviarCorreoApi = async ({ to, subject, html, pdfBuffer, filename, fromName, replyTo }) => {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
 
@@ -1895,7 +1904,8 @@ const enviarCorreoApi = async ({ to, subject, html, pdfBuffer, filename }) => {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        from: `AutoAdmin Taller <${process.env.EMAIL_FROM}>`,
+        from: `${String(fromName || 'AutoAdmin Taller').replace(/[<>",;:@\r\n]/g, ' ')} <${process.env.EMAIL_FROM}>`,
+        ...(replyTo ? { reply_to: replyTo } : {}),
         to: [to],
         subject,
         html,
@@ -1913,14 +1923,9 @@ const enviarCorreoApi = async ({ to, subject, html, pdfBuffer, filename }) => {
   }
 };
 
-app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
-  try {
-    const { id } = req.params;
-    if (!/^\d+$/.test(id)) {
-      return res.status(400).json({ error: 'ID de cotización inválido' });
-    }
-
-    const cotRes = await db.query(
+// Una sola fuente para la vista previa y el correo: así el PDF es el mismo
+async function cargarCotizacion(id, idTaller) {
+  const cotRes = await db.query(
       `SELECT coti.*,
               COALESCE(v.patente, 'S/P') AS patente,
               COALESCE(c.nombre_razon_social, coti.vehiculo_temporal, 'Cliente') AS nombre_cliente,
@@ -1932,14 +1937,68 @@ app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
        LEFT JOIN vehiculo v ON coti.id_vehiculo = v.id_vehiculo
        LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
        WHERE coti.id_cotizacion = $1 AND coti.id_taller = $2`,
-      [id, req.idTaller]
+      [id, idTaller]
     );
 
-    if (cotRes.rows.length === 0) {
+  const cot = cotRes.rows[0];
+  if (!cot) return null;
+
+  const tallerRes = await db.query('SELECT * FROM taller_config WHERE id_taller = $1', [idTaller]);
+  // Datos guardados al emitir; el logo es siempre el actual
+  const taller = { ...tallerRes.rows[0], ...cot.datos_taller };
+
+  return {
+    cot,
+    taller,
+    datosPdf: {
+      id,
+      fecha: cot.fecha_emision,
+      estado: cot.estado,
+      patente: cot.patente,
+      detalle: cot.detalle,
+      total: Number(cot.total) || 0,
+      cliente: {
+        nombre: cot.nombre_cliente,
+        rut: cot.rut,
+        telefono: cot.telefono,
+        email: cot.email,
+        direccion: cot.direccion
+      },
+      taller
+    }
+  };
+}
+
+app.get('/api/cotizaciones/:id/pdf', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!/^\d+$/.test(id)) {
+      return res.status(400).json({ error: 'ID de cotización inválido' });
+    }
+    const datos = await cargarCotizacion(id, req.idTaller);
+    if (!datos) {
+      return res.status(404).json({ error: 'Cotización no encontrada' });
+    }
+    res.type('application/pdf').send(await generarPdfCotizacion(datos.datosPdf));
+  } catch (error) {
+    console.error('Error generando vista previa:', error);
+    res.status(500).json({ error: 'No se pudo generar la vista previa' });
+  }
+});
+
+app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!/^\d+$/.test(id)) {
+      return res.status(400).json({ error: 'ID de cotización inválido' });
+    }
+
+    const datos = await cargarCotizacion(id, req.idTaller);
+    if (!datos) {
       return res.status(404).json({ error: 'Cotización no encontrada' });
     }
 
-    const cot = cotRes.rows[0];
+    const { cot, taller, datosPdf } = datos;
     const { detalle, total, nombre_cliente, email } = cot;
     if (!email) {
       return res.status(400).json({ error: 'El cliente no tiene un email registrado' });
@@ -1950,37 +2009,25 @@ app.post('/api/cotizaciones/:id/enviar', limiteCorreos, async (req, res) => {
     const iva = montoTotal - neto;
 
     let pdfBuffer = null;
+    const nombreTaller = taller.nombre || 'AutoAdmin';
 
     if (correoConfigurado()) {
       try {
-        pdfBuffer = await generarPdfCotizacion({
-          id,
-          fecha: cot.fecha_emision,
-          estado: cot.estado,
-          patente: cot.patente,
-          detalle,
-          total: montoTotal,
-          cliente: {
-            nombre: nombre_cliente,
-            rut: cot.rut,
-            telefono: cot.telefono,
-            email,
-            direccion: cot.direccion
-          },
-          logoPath: path.join(__dirname, 'public', 'logo-taller.jpeg')
-        });
+        pdfBuffer = await generarPdfCotizacion(datosPdf);
       } catch (pdfError) {
         console.error('No se pudo generar el PDF de la cotización:', pdfError);
       }
 
       await enviarCorreoApi({
         to: email,
-        subject: `Cotización de Servicio #${id} - AutoAdmin`,
+        fromName: nombreTaller,
+        replyTo: taller.email,
+        subject: `Cotización de Servicio #${id} - ${nombreTaller}`,
         pdfBuffer,
         filename: `Cotizacion-${id}.pdf`,
         html: `
           <div style="font-family: Arial, sans-serif; padding: 20px; color: #333;">
-            <h2 style="color: #2563eb;">AutoAdmin - Taller Mecánico</h2>
+            <h2 style="color: #2563eb;">${escapeHtml(nombreTaller)}</h2>
             <p>Hola <strong>${escapeHtml(nombre_cliente)}</strong>,</p>
             <p>Adjuntamos el detalle de su cotización solicitada${pdfBuffer ? ' (también va en el PDF adjunto)' : ''}:</p>
             <div style="background-color: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0;">

@@ -12,7 +12,8 @@ import {
   Sun,
   LogOut,
   ArrowRight,
-  ShieldCheck
+  ShieldCheck,
+  Store
 } from 'lucide-react'
 import BuscadorGlobal from './BuscadorGlobal'
 import { puedeVerModuloPorRol } from './permisos'
@@ -179,6 +180,8 @@ const ESTILOS = `
   cursor: pointer; font-size: 13px; font-weight: 600; white-space: nowrap;
 }
 
+.mi-salir.mi-taller { color: var(--texto); }
+
 /* ---------- Contenido ---------- */
 .mi-main {
   width: 100%; max-width: 1100px; margin: 0 auto;
@@ -282,6 +285,7 @@ const ESTILOS = `
   }
   .mi-icono-btn:hover { border-color: #2563eb; }
   .mi-salir:hover { border-color: #ef4444; }
+  .mi-salir.mi-taller:hover { border-color: #2563eb; }
 }
 
 /* ---------- Celulares ---------- */
@@ -385,6 +389,18 @@ export default function MenuInicio({ user, onSeleccionarModulo, onCerrarSesion, 
           </div>
 
           <div className="mi-acciones">
+            {puedeVer('Mi taller') && (
+              <button
+                type="button"
+                className="mi-salir mi-taller"
+                onClick={() => onSeleccionarModulo?.('Mi taller')}
+                aria-label="Mi taller"
+              >
+                <Store size={16} />
+                <span>Mi taller</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="mi-icono-btn"

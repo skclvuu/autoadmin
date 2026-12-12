@@ -1,4 +1,3 @@
-const fs = require('fs');
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 
 // ---------- Utilidades ----------
@@ -92,7 +91,7 @@ function dividirEnLineas(texto, font, size, anchoMax) {
  * @param {string} d.detalle
  * @param {number} d.total       Total con IVA incluido
  * @param {{nombre,rut,telefono,email,direccion}} d.cliente
- * @param {string} [d.logoPath]  Ruta a un .jpg/.jpeg/.png opcional
+ * @param {{nombre,rut,telefono,email,direccion,comuna,logo}} [d.taller]  logo como data URL
  * @returns {Promise<Buffer>}
  */
 async function generarPdfCotizacion(d) {
@@ -108,7 +107,7 @@ async function generarPdfCotizacion(d) {
 
   const pdf = await PDFDocument.create();
   pdf.setTitle(`Cotización N° ${d.id}`);
-  pdf.setAuthor('AutoAdmin');
+  pdf.setAuthor(d.taller?.nombre || 'AutoAdmin');
 
   const page = pdf.addPage([612, 792]); // Carta
   const { width, height } = page.getSize();
@@ -134,34 +133,46 @@ async function generarPdfCotizacion(d) {
 
   let y = height - M;
 
-  // --- Encabezado ---
+  // --- Encabezado con los datos del taller ---
+  const t = d.taller || {};
+  const nombreTaller = t.nombre || 'AutoAdmin';
   let xMarca = M;
-  if (d.logoPath) {
+  if (t.logo) {
     try {
-      const bytes = fs.readFileSync(d.logoPath);
-      const esPng = /\.png$/i.test(d.logoPath);
-      const img = esPng ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
-      const esc = Math.min(54 / img.width, 54 / img.height);
+      const img = t.logo.startsWith('data:image/png')
+        ? await pdf.embedPng(t.logo)
+        : await pdf.embedJpg(t.logo);
+      const esc = Math.min(64 / img.width, 64 / img.height);
       page.drawImage(img, {
-        x: M,
-        y: y - img.height * esc + 4,
-        width: img.width * esc,
-        height: img.height * esc
+        x: M, y: y - img.height * esc,
+        width: img.width * esc, height: img.height * esc
       });
       xMarca = M + img.width * esc + 12;
     } catch {
-      // Sin logo: se sigue sin él
+      // Logo dañado: se sigue sin él
     }
   }
-  texto('AutoAdmin', xMarca, y - 16, { size: 22, font: negrita, color: azul });
-  texto('Taller mecánico', xMarca, y - 31, { size: 11, font: negrita });
-  texto('Gestión de servicios automotrices', xMarca, y - 44, { size: 9, color: gris });
+
+  const anchoMarca = width - M - 190 - xMarca;
+  let yMarca = y - 14;
+  const marca = (valor, size, font, color) => {
+    if (!valor) return;
+    for (const ln of dividirEnLineas(valor, font, size, anchoMarca)) {
+      texto(ln, xMarca, yMarca, { size, font, color });
+      yMarca -= size + 3;
+    }
+  };
+  marca(nombreTaller, 16, negrita, azul);
+  marca(t.rut && `RUT: ${t.rut}`, 9, normal, gris);
+  marca(t.telefono && `Teléfono: ${t.telefono}`, 9, normal, gris);
+  marca(t.email, 9, normal, gris);
+  marca([t.direccion, t.comuna].filter(Boolean).join(', '), 9, normal, gris);
 
   textoDerecha('COTIZACIÓN', width - M, y - 14, { size: 18, font: negrita });
   textoDerecha(`N° ${d.id}`, width - M, y - 31, { size: 13, font: negrita, color: azul });
   textoDerecha('DOCUMENTO NO TRIBUTARIO', width - M, y - 44, { size: 8, color: gris });
 
-  y -= 66;
+  y = Math.min(y - 66, yMarca - 2);
   page.drawLine({ start: { x: M, y }, end: { x: width - M, y }, thickness: 1.2, color: linea });
   y -= 18;
   texto(`Fecha: ${fechaLarga}`, M, y, { size: 10, color: gris });
@@ -266,7 +277,7 @@ async function generarPdfCotizacion(d) {
   fila('IVA 19%', dinero(iva), y - 20);
   fila('MONTO TOTAL', dinero(total), y - 48, true);
 
-  texto('AutoAdmin - Cotización de servicio', M, y, { size: 9, font: negrita });
+  texto(`${nombreTaller} - Cotización de servicio`, M, y, { size: 9, font: negrita });
   texto('Documento referencial de presupuesto.', M, y - 13, { size: 9, color: gris });
   texto('No constituye factura ni comprobante de pago.', M, y - 26, { size: 9, color: gris });
 

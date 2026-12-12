@@ -14,6 +14,7 @@ import Trabajadores from './components/Trabajadores'
 import Reportes from './components/Reportes'
 import ChatbotAdministrativo from './components/ChatbotAdministrativo'
 import LandingSeguimiento from './components/LandingSeguimiento'
+import ConfiguracionTaller from './components/ConfiguracionTaller'
 
 const MODULOS_POR_ROL = {
   administrador: [
@@ -24,7 +25,8 @@ const MODULOS_POR_ROL = {
     'Inventario',
     'Cotizaciones',
     'Reportes',
-    'Gestión de Personal'
+    'Gestión de Personal',
+    'Mi taller'
   ],
   secretaria: [
     'Panel principal',
@@ -389,6 +391,11 @@ function App() {
         <ChatbotAdministrativo user={user} />
       </>
     )
+  }
+
+  // Pantalla propia, sin menú lateral
+  if (vistaActual === 'Mi taller' && tienePermisoModulo(user.rol, vistaActual)) {
+    return <ConfiguracionTaller onVolver={() => seleccionarVista(null)} />
   }
 
   return (
