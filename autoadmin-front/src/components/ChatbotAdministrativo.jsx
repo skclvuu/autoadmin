@@ -26,6 +26,10 @@ const PREGUNTAS = [
   '¿Qué cotizaciones necesitan seguimiento?',
   '¿Cuánto suman las órdenes de este mes?',
   '¿Cuál es la marca más atendida?',
+  '¿Cuál es la cotización más cara?',
+  'Muéstrame todas las órdenes de trabajo',
+  '¿Qué marca tiene más órdenes de reparación?',
+  '¿Qué vehículo ha ingresado más veces?',
   '¿Qué repuestos tienen stock crítico?'
 ]
 
@@ -276,6 +280,7 @@ function FichaOrden({ orden }) {
         <Dato titulo="Patente" valor={orden.patente} />
         <Dato titulo="Vehículo" valor={orden.vehiculo} />
         <Dato titulo="Cliente" valor={orden.cliente} />
+        <Dato titulo="Mecánico" valor={orden.mecanico} />
         <Dato
           titulo="Estado"
           valor={<Insignia valor={orden.estado} />}
@@ -290,6 +295,25 @@ function FichaOrden({ orden }) {
           {orden.trabajo || 'Sin descripción registrada'}
         </div>
       </section>
+
+      {orden.diagnostico_tecnico && (
+        <section className="autoia-seccion">
+          <TituloSeccion icono={Wrench}>Diagnóstico técnico</TituloSeccion>
+          <div className="autoia-descripcion">{orden.diagnostico_tecnico}</div>
+        </section>
+      )}
+
+      {Array.isArray(orden.repuestos_utilizados) && orden.repuestos_utilizados.length > 0 && (
+        <section className="autoia-seccion">
+          <TituloSeccion icono={Package}>Repuestos utilizados</TituloSeccion>
+          <div className="autoia-tabla-scroll"><table className="autoia-tabla">
+            <thead><tr><th>Repuesto</th><th>Cantidad</th><th>Precio unitario</th></tr></thead>
+            <tbody>{orden.repuestos_utilizados.map((r, i) => (
+              <tr key={i}><td>{r.nombre}</td><td>{cantidad(r.cantidad)}</td><td>{dinero(r.precio_unitario)}</td></tr>
+            ))}</tbody>
+          </table></div>
+        </section>
+      )}
 
       <div className="autoia-total">
         <span>Monto estimado</span>
@@ -1448,6 +1472,27 @@ function ResumenPersonal({ resumen }) {
 function Resultados({ mensaje, onAbrir }) {
   const tipo = mensaje.tipoResultado
 
+  if (tipo === 'ranking') {
+    return (
+      <div className="autoia-panel-indicadores" style={{ marginTop: 10 }}>
+        <strong>Ranking de registros</strong>
+        <div className="autoia-tabla-scroll" style={{ marginTop: 10 }}>
+          <table className="autoia-tabla">
+            <thead><tr><th>Posición</th><th>Registro</th><th>Cantidad</th></tr></thead>
+            <tbody>{(mensaje.ranking || []).map((fila, i) => (
+              <tr key={`${fila.nombre}-${i}`}>
+                <td>{i + 1}</td>
+                <td>{fila.nombre}</td>
+                <td>{cantidad(fila.cantidad)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        {mensaje.nota && <Nota>{mensaje.nota}</Nota>}
+      </div>
+    )
+  }
+
   if (tipo === 'finanzas') {
     return (
       <ResumenFinanciero
@@ -2098,6 +2143,8 @@ export default function ChatbotAdministrativo({ user, ocultarBoton = false }) {
 
           agrupaciones: Array.isArray(datos.agrupaciones)
             ? datos.agrupaciones : [],
+          ranking: Array.isArray(datos.ranking)
+            ? datos.ranking : [],
           meses: Array.isArray(datos.meses)
             ? datos.meses : []
         }

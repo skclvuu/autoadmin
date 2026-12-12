@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import VehiculoSelect from './VehiculoSelect'
+import { Pencil, FileText, Mail } from 'lucide-react'
 
 const ESTADOS_COTIZACION = [
   { id: 'Todas', label: 'Todas' },
@@ -66,6 +67,8 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
   // Envío de cotizaciones por correo + aviso no invasivo
   const [enviandoId, setEnviandoId] = useState(null)
   const [vistaPrevia, setVistaPrevia] = useState(null)
+  const [cotiParaOT, setCotiParaOT] = useState(null)
+  const [creandoOT, setCreandoOT] = useState(false)
   const pedidoVistaRef = useRef(0)
 
   // Libera el PDF de memoria al cerrar la ventana
@@ -322,6 +325,22 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
   const confirmarEnvio = async () => {
     await enviarPorCorreo(vistaPrevia.coti)
     cerrarVistaPrevia()
+  }
+
+  const crearOrden = async (coti) => {
+    setCreandoOT(true)
+    try {
+      const res = await fetch(`/api/cotizaciones/${coti.id_cotizacion}/orden`, { method: 'POST' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error)
+      mostrarNotificacion('ok', `Orden de trabajo #${data.id_ot} creada`)
+      cargarDatos()
+    } catch (error) {
+      mostrarNotificacion('error', error.message || 'No se pudo crear la orden.')
+    } finally {
+      setCreandoOT(false)
+      setCotiParaOT(null)
+    }
   }
 
   const normalizarEstado = (valor) => String(valor || '').trim().toLowerCase()
@@ -686,32 +705,31 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
                         </td>
 
                         <td style={{ padding: '16px 8px' }}>
-                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              onClick={() => abrirEdicion(coti)}
-                              title="Editar cotización"
-                              style={{ backgroundColor: '#059669', color: 'white', border: 'none', padding: '8px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}
-                            >
-                              Editar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => generarPDF(coti)}
-                              title="Generar PDF"
-                              style={{ backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '4px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}
-                            >
-                              PDF
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => abrirVistaPrevia(coti)}
-                              disabled={enviandoId === coti.id_cotizacion}
-                              title="Enviar por correo al cliente"
-                              style={{ backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '8px 10px', borderRadius: '4px', cursor: enviandoId === coti.id_cotizacion ? 'wait' : 'pointer', opacity: enviandoId === coti.id_cotizacion ? 0.7 : 1, fontSize: '11px', fontWeight: 'bold' }}
-                            >
-                              {enviandoId === coti.id_cotizacion ? 'Enviando…' : 'Email'}
-                            </button>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', whiteSpace: 'nowrap' }}>
+                            {[
+                              ['Editar cotización', Pencil, () => abrirEdicion(coti)],
+                              ['Ver PDF', FileText, () => generarPDF(coti)],
+                              ['Enviar por correo', Mail, () => abrirVistaPrevia(coti), enviandoId === coti.id_cotizacion]
+                            ].map(([nombre, Icono, accion, ocupado]) => (
+                              <button
+                                key={nombre}
+                                type="button"
+                                onClick={accion}
+                                disabled={ocupado}
+                                title={nombre}
+                                aria-label={nombre}
+                                style={{ width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-main)', cursor: 'pointer', opacity: ocupado ? 0.5 : 1 }}
+                              >
+                                <Icono size={16} />
+                              </button>
+                            ))}
+                            {coti.id_ot ? (
+                              <span style={{ fontSize: 12, fontWeight: 700, marginLeft: 6 }}>OT #{coti.id_ot}</span>
+                            ) : coti.estado !== 'Rechazada' && (
+                              <button type="button" onClick={() => setCotiParaOT(coti)} style={{ height: 34, padding: '0 12px', marginLeft: 6, borderRadius: 8, border: 'none', background: '#ea580c', color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+                                Crear OT
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -786,6 +804,31 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
           </button>
           <button type="button" onClick={confirmarEnvio} disabled={!vistaPrevia.url || !vistaPrevia.coti.email || !!enviandoId} style={{ padding: '10px 16px', borderRadius: 8, border: 'none', background: '#2563eb', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: !vistaPrevia.url || !vistaPrevia.coti.email || enviandoId ? 0.6 : 1 }}>
             {enviandoId ? 'Enviando...' : 'Enviar correo'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+
+  const modalOT = cotiParaOT && (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="titulo-ot"
+      onKeyDown={(e) => e.key === 'Escape' && !creandoOT && setCotiParaOT(null)}
+      style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(15, 23, 42, 0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+    >
+      <div style={{ background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: 12, padding: 20, width: '100%', maxWidth: 420 }}>
+        <h3 id="titulo-ot" style={{ margin: '0 0 8px', fontSize: 18 }}>Crear orden de trabajo</h3>
+        <p style={{ margin: '0 0 20px', fontSize: 14, lineHeight: 1.5, color: 'var(--text-muted)' }}>
+          Se creará con la cotización #{cotiParaOT.id_cotizacion} de {cotiParaOT.nombre_cliente} ({cotiParaOT.patente}). La cotización quedará como Aprobada.
+        </p>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button type="button" autoFocus onClick={() => setCotiParaOT(null)} disabled={creandoOT} style={{ padding: '10px 16px', borderRadius: 8, border: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-main)', cursor: 'pointer' }}>
+            Cancelar
+          </button>
+          <button type="button" onClick={() => crearOrden(cotiParaOT)} disabled={creandoOT} style={{ padding: '10px 16px', borderRadius: 8, border: 'none', background: '#ea580c', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: creandoOT ? 0.6 : 1 }}>
+            {creandoOT ? 'Creando...' : 'Crear orden'}
           </button>
         </div>
       </div>
@@ -1006,6 +1049,7 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
         {avisoFlotante}
         {modalEdicion}
         {modalVista}
+        {modalOT}
         <p style={{ color: 'var(--text-muted)', margin: '0 0 32px 0' }}>
           Consulta y seguimiento de cotizaciones por estado en AutoAdmin
         </p>
@@ -1024,6 +1068,7 @@ export default function Cotizaciones({ seccionActiva = 'nueva' }) {
       {avisoFlotante}
       {modalEdicion}
       {modalVista}
+      {modalOT}
     </>
   )
 }

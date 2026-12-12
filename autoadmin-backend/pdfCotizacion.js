@@ -284,4 +284,4 @@ async function generarPdfCotizacion(d) {
   return Buffer.from(await pdf.save());
 }
 
-module.exports = { generarPdfCotizacion };
+module.exports = { generarPdfCotizacion, parsearDetalle };

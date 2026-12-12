@@ -10,7 +10,7 @@ const path = require('path');
 const cron = require('node-cron');
 const authRoutes = require('./routes/authRoutes');
 const bcrypt = require('bcrypt');
-const { generarPdfCotizacion } = require('./pdfCotizacion');
+const { generarPdfCotizacion, parsearDetalle } = require('./pdfCotizacion');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -1865,6 +1865,65 @@ app.put('/api/cotizaciones/:id', async (req, res) => {
   } catch (error) {
     console.error('Error actualizando cotización:', error);
     res.status(500).json({ error: 'Error interno al actualizar BD' });
+  }
+});
+
+app.post('/api/cotizaciones/:id/orden', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!/^\d+$/.test(id)) {
+      return res.status(400).json({ error: 'ID de cotización inválido' });
+    }
+    const cotRes = await db.query(
+      'SELECT * FROM cotizacion WHERE id_cotizacion = $1 AND id_taller = $2',
+      [id, req.idTaller]
+    );
+    const cot = cotRes.rows[0];
+    if (!cot) return res.status(404).json({ error: 'Cotización no encontrada' });
+    if (cot.id_ot) return res.status(400).json({ error: `Esta cotización ya tiene la orden #${cot.id_ot}` });
+    if (cot.estado === 'Rechazada') {
+      return res.status(400).json({ error: 'No se puede crear una orden de una cotización rechazada' });
+    }
+    if (!cot.id_vehiculo) {
+      return res.status(400).json({ error: 'Primero registra el vehículo y asígnalo a la cotización (Editar)' });
+    }
+
+    // Los montos de la orden van sin IVA. Los repuestos solo se anotan: se agregan
+    // desde el inventario para descontar stock y no cobrarlos dos veces.
+    const neto = Math.round((Number(cot.total) || 0) / 1.19);
+    const { servicio, nota, items } = parsearDetalle(cot.detalle, neto);
+    const repuestos = items.find((i) => i.descripcion === 'Repuestos')?.subtotal || 0;
+    const manoObra = Math.max(0, neto - repuestos);
+    const notaTecnica = [
+      `Creada desde la cotización #${cot.id_cotizacion}.`,
+      repuestos ? `Repuestos cotizados: $${repuestos.toLocaleString('es-CL')} (agregar desde inventario).` : '',
+      `Observaciones: ${nota}`
+    ].filter(Boolean).join(' ');
+
+    // Una sola sentencia: si algo falla no queda nada a medias, y no se duplica con doble clic
+    const result = await db.query(
+      `WITH c AS (
+         SELECT id_vehiculo FROM cotizacion
+         WHERE id_cotizacion = $1 AND id_taller = $2::int AND id_ot IS NULL
+         FOR UPDATE
+       ), o AS (
+         INSERT INTO orden_trabajo
+           (id_vehiculo, creado_por, diagnostico, mano_obra, total_estimado, estado, id_taller, diagnostico_tecnico)
+         SELECT id_vehiculo, $3, $4, $5::int, $5::int, 'Ingresada', $2::int, $6 FROM c
+         RETURNING id_ot
+       )
+       UPDATE cotizacion SET id_ot = o.id_ot, estado = 'Aprobada'
+       FROM o WHERE id_cotizacion = $1
+       RETURNING cotizacion.id_ot`,
+      [id, req.idTaller, req.usuario.id_usuario || null, servicio, manoObra, notaTecnica]
+    );
+    if (!result.rows[0]) {
+      return res.status(400).json({ error: 'Esta cotización ya tiene una orden' });
+    }
+    res.status(201).json({ id_ot: result.rows[0].id_ot });
+  } catch (error) {
+    console.error('Error creando orden desde cotización:', error);
+    res.status(500).json({ error: 'No se pudo crear la orden' });
   }
 });
 

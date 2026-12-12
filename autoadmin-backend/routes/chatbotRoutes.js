@@ -515,6 +515,9 @@ async function responderConsultaGeneral(pregunta, historialPrevio = [], rol = ''
   };
 }
 
+// Rutas nuevas: primero el motor estructurado; se conservan endpoints de patente.
+router.use('/', require('./chatbotInteligenteRoutes'));
+
 /* ------------------------------------------------------------------ */
 /* Rutas del chatbot                                                   */
 /* ------------------------------------------------------------------ */
