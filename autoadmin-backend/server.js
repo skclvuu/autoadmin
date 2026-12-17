@@ -22,6 +22,20 @@ if (!process.env.JWT_SECRET) {
 const ROLES_ADMIN = ['Administrador', 'Admin'];
 const soloAdmin = soloRoles(...ROLES_ADMIN);
 
+// Suscripciones: prueba gratuita, planes, límites y funciones exclusivas (ver ./suscripciones.js)
+const suscripciones = require('./suscripciones')(db, { tallerDe: (req) => req.idTaller });
+
+// Id del taller recién registrado, a partir de la respuesta del registro (usuario o token)
+function idTallerDeRespuesta(cuerpo) {
+  if (cuerpo?.user?.id_taller) return cuerpo.user.id_taller;
+  try {
+    const carga = String(cuerpo?.token || '').split('.')[1];
+    return JSON.parse(Buffer.from(carga, 'base64url').toString()).id_taller || null;
+  } catch {
+    return null;
+  }
+}
+
 const escapeHtml = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -506,6 +520,26 @@ app.use('/api', limiteGeneral);
 // RUTAS PÚBLICAS (sin token)
 // ==========================================
 app.use('/api/auth/login', limiteLogin);
+// Al registrar un taller nuevo se crea su prueba de 14 días con el plan que eligió en el formulario
+app.post('/api/auth/registro-taller', (req, res, next) => {
+  const enviar = res.json.bind(res);
+  res.json = async (cuerpo) => {
+    res.json = enviar;
+    try {
+      const idTaller = res.statusCode < 400 ? idTallerDeRespuesta(cuerpo) : null;
+      if (idTaller) {
+        await suscripciones.crearPrueba(idTaller, db, {
+          planPreferido: req.body?.plan,
+          modalidad: req.body?.facturacion
+        });
+      }
+    } catch (error) {
+      console.error('No se pudo crear la prueba gratuita:', error.message);
+    }
+    return enviar(cuerpo);
+  };
+  next();
+});
 app.use('/api/auth', authRoutes);
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
@@ -525,6 +559,26 @@ app.use('/api', (req, res, next) => {
   req.idTaller = idTaller;
   next();
 });
+
+// ==========================================
+// SUSCRIPCIÓN: plan, prueba de 14 días, límites y funciones exclusivas
+// ==========================================
+// Consultar es para todos; contratar, cambiar de plan o cancelar es solo del administrador
+app.use(
+  '/api/suscripcion',
+  (req, res, next) => (req.method === 'GET' ? next() : soloAdmin(req, res, next)),
+  suscripciones.router
+);
+// Guardia para el resto de la API (los prefijos van sin /api)
+app.use('/api', suscripciones.guardiaGlobal({
+  libres: ['/suscripcion'],
+  exclusivas: { '/reportes': 'reportes', '/chatbot': 'ia' },
+  limites: [
+    { metodo: 'POST', ruta: '/ordenes', tipo: 'ot' },
+    { metodo: 'POST', ruta: /^\/cotizaciones\/\d+\/orden$/, tipo: 'ot' },
+    { metodo: 'POST', ruta: '/trabajadores', tipo: 'usuarios' }
+  ]
+}));
 
 // ==========================================
 // PRUEBA DE BD (solo administrador)
@@ -1285,6 +1339,8 @@ app.get('/api/ordenes', async (req, res) => {
          o.total_estimado,
          o.mano_obra,
          o.diagnostico_tecnico,
+         o.tipo_servicio,
+         o.codigo_seguimiento,
          o.fecha_presupuesto,
          o.fecha_aprobacion,
          o.id_vehiculo,
@@ -1370,6 +1426,7 @@ app.post('/api/ordenes', async (req, res) => {
       total_estimado,
       mano_obra,
       diagnostico_tecnico,
+      tipo_servicio,
       estado
     } = req.body;
 
@@ -1394,9 +1451,9 @@ app.post('/api/ordenes', async (req, res) => {
     const result = await db.query(
       `INSERT INTO orden_trabajo (
          id_vehiculo, id_mecanico, creado_por, diagnostico,
-         plazo_responsabilidad, total_estimado, mano_obra, estado, id_taller, diagnostico_tecnico
+         plazo_responsabilidad, total_estimado, mano_obra, estado, id_taller, diagnostico_tecnico, tipo_servicio
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        RETURNING *, id_ot AS id_orden`,
       [
         id_vehiculo,
@@ -1408,7 +1465,8 @@ app.post('/api/ordenes', async (req, res) => {
         aEnteroNoNegativo(mano_obra),
         estadoInicial,
         req.idTaller,
-        diagnostico_tecnico ? String(diagnostico_tecnico) : null
+        diagnostico_tecnico ? String(diagnostico_tecnico) : null,
+        ['rapida', 'completa'].includes(tipo_servicio) ? tipo_servicio : null
       ]
     );
 
@@ -1488,7 +1546,8 @@ app.put('/api/ordenes/:id', async (req, res) => {
       repuestos,
       fecha_cierre,
       fecha_entrega,
-      plazo_responsabilidad
+      plazo_responsabilidad,
+      tipo_servicio
     } = req.body;
 
     const existeRes = await db.query(
@@ -1558,6 +1617,7 @@ app.put('/api/ordenes/:id', async (req, res) => {
            fecha_entrega = COALESCE($6, fecha_entrega),
            plazo_responsabilidad = COALESCE($7, plazo_responsabilidad),
            diagnostico_tecnico = COALESCE($10, diagnostico_tecnico),
+           tipo_servicio = COALESCE($12, tipo_servicio),
            fecha_presupuesto = CASE
              WHEN $11::text = 'Presupuesto emitido' AND estado::text <> 'Presupuesto emitido' THEN NOW()
              ELSE fecha_presupuesto END,
@@ -1577,7 +1637,8 @@ app.put('/api/ordenes/:id', async (req, res) => {
         id,
         req.idTaller,
         diagnostico_tecnico !== undefined ? String(diagnostico_tecnico) : null,
-        estadoNuevo
+        estadoNuevo,
+        ['rapida', 'completa'].includes(tipo_servicio) ? tipo_servicio : null
       ]
     );
 
@@ -1739,36 +1800,8 @@ app.delete('/api/ordenes/:id', soloAdmin, async (req, res) => {
 // ==========================================
 // CONSULTA POR PATENTE
 // ==========================================
-app.get('/api/consulta/:patente', async (req, res) => {
-  try {
-    const { patente } = req.params;
-    const vehiculoRes = await db.query(
-      `SELECT v.*, c.nombre_razon_social AS nombre_cliente, c.rut, c.telefono, c.email
-       FROM vehiculo v
-       LEFT JOIN cliente c ON v.id_cliente = c.id_cliente
-       WHERE UPPER(REGEXP_REPLACE(v.patente, '[^A-Za-z0-9]', '', 'g')) = $1 AND v.id_taller = $2`,
-      [limpiarPatente(patente), req.idTaller]
-    );
-
-    if (vehiculoRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Vehículo no encontrado' });
-    }
-
-    const vehiculo = vehiculoRes.rows[0];
-    const ordenesRes = await db.query(
-      `SELECT id_ot AS id_orden, fecha_ingreso, diagnostico AS descripcion_falla, estado, total_estimado
-       FROM orden_trabajo
-       WHERE id_vehiculo = $1 AND id_taller = $2
-       ORDER BY id_ot DESC`,
-      [vehiculo.id_vehiculo, req.idTaller]
-    );
-
-    res.json({ vehiculo, historial: ordenesRes.rows });
-  } catch (error) {
-    console.error('Error en consulta por patente:', error);
-    res.status(500).json({ error: 'Error interno del servidor' });
-  }
-});
+// Gestionada desde routes/chatbotRoutes.js.
+// Autenticacion JWT y permisos por rol conservados.
 
 // ==========================================
 // REPORTES (solo administrador)

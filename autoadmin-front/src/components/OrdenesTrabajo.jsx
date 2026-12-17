@@ -154,6 +154,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
   const [mensajeExito, setMensajeExito] = useState('')
 
   const [formulario, setFormulario] = useState({
+    tipo_servicio: '',
     id_vehiculo: '',
     mecanico_draft: '',
     rol_draft: 'Principal',
@@ -448,6 +449,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
         precio_unitario: r.precio_unitario || 0
       })),
       descripcion_falla: formulario.descripcion_falla,
+      tipo_servicio: formulario.tipo_servicio,
       estado: 'Ingresada',
       mano_obra: aEntero(formulario.mano_obra),
       total_estimado: calcularTotalOT(formulario.repuestos, formulario.mano_obra)
@@ -474,9 +476,10 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
         precio_draft: '',
         repuestos: [],
         descripcion_falla: '',
-        mano_obra: ''
+        mano_obra: '',
+        tipo_servicio: ''
       })
-      setMensajeExito('Orden de trabajo creada correctamente')
+      setMensajeExito(`Orden creada. Código de seguimiento para el cliente: ${data.data?.codigo_seguimiento || 'revísalo en la lista'}`)
       cargarDatos()
     } catch (error) {
       console.error('Error en POST:', error)
@@ -494,6 +497,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
     setDatosEditados({
       estado: estadoInicial || canonizarEstado(orden.estado) || orden.estado || 'Pendiente',
       diagnostico_tecnico: orden.diagnostico_tecnico || '',
+      tipo_servicio: orden.tipo_servicio || '',
       mano_obra: obtenerManoObraOrden(orden, listaRep),
       descripcion_falla: orden.descripcion_falla || '',
       id_mecanico: orden.id_mecanico || listaMec[0]?.id_mecanico || '',
@@ -532,6 +536,7 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
     const payload = {
       estado: datosEditados.estado,
       diagnostico_tecnico: datosEditados.diagnostico_tecnico,
+      tipo_servicio: datosEditados.tipo_servicio,
       mano_obra: aEntero(datosEditados.mano_obra),
       total_estimado: calcularTotalOT(datosEditados.repuestos, datosEditados.mano_obra),
       descripcion_falla: datosEditados.descripcion_falla,
@@ -1157,6 +1162,15 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
               />
             </div>
 
+            <div style={{ marginBottom: '20px' }}>
+              <label style={{ fontSize: '14px', fontWeight: '500' }}>Tipo de servicio</label>
+              <select value={datosEditados.tipo_servicio} onChange={(e) => setDatosEditados((p) => ({ ...p, tipo_servicio: e.target.value }))}  style={{ ...inputStyle }}>
+                <option value="">Sin clasificar</option>
+                <option value="rapida">Mecánica rápida</option>
+                <option value="completa">Mecánica completa</option>
+              </select>
+            </div>
+
             {/* Diagnóstico técnico (lo que encuentra el mecánico; base del presupuesto) */}
             <div style={{ marginBottom: '20px' }}>
               <label style={{ fontSize: '12px', fontWeight: '700', letterSpacing: '0.04em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
@@ -1573,7 +1587,14 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
                   const colores = obtenerColorEstado(orden.estado)
                   return (
                     <tr key={orden.id_orden} style={{ borderBottom: '1px solid var(--border-color)', fontSize: '14px' }}>
-                      <td style={{ padding: '16px 8px', fontWeight: 'bold' }}>#{orden.id_orden}</td>
+                      <td style={{ padding: '16px 8px', fontWeight: 'bold' }}>
+                        #{orden.id_orden}
+                        <div style={{ fontSize: '12px', fontWeight: '500', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                          {orden.tipo_servicio === 'rapida' ? 'Rápida' : orden.tipo_servicio === 'completa' ? 'Completa' : 'Sin clasificar'}
+                          <br />
+                          Código: {orden.codigo_seguimiento || '—'}
+                        </div>
+                      </td>
                       {seccionActiva === 'todas' && (
                         <td style={{ padding: '16px 8px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                           {formatearFecha(orden.fecha_ingreso || orden.fecha)}
@@ -1791,6 +1812,14 @@ export default function OrdenesTrabajo({ seccionActiva = 'gestionar' }) {
         <h3 style={{ margin: '0 0 24px 0', fontSize: '18px', color: 'var(--text-main)' }}>Ingresar Orden de Trabajo</h3>
 
         <form onSubmit={guardarOrden}>
+          <div style={{ marginBottom: '24px' }}>
+              <label style={{ fontSize: '14px', fontWeight: '500' }}>Tipo de servicio</label>
+              <select value={formulario.tipo_servicio} onChange={(e) => setFormulario((p) => ({ ...p, tipo_servicio: e.target.value }))} required style={{ ...inputStyle }}>
+                <option value="">Selecciona…</option>
+                <option value="rapida">Mecánica rápida</option>
+                <option value="completa">Mecánica completa</option>
+              </select>
+          </div>
           <div className="grid-2" style={{ marginBottom: '24px' }}>
             <div>
               <label style={{ fontSize: '14px', fontWeight: '500' }}>Vehículo</label>

@@ -4,7 +4,7 @@ const db = require('../db');
 const router = express.Router();
 
 /*
-  RUTA PÚBLICA (sin login): seguimiento del estado de un vehículo por patente.
+  RUTA PÚBLICA (sin login): seguimiento del estado de un vehículo con patente y código.
   Solo devuelve datos NO sensibles: marca, modelo, año, estado y fechas.
   Nunca devuelve: cliente, RUT, teléfono, correo, diagnóstico ni montos.
 */
@@ -58,44 +58,30 @@ router.get('/:patente', limitarConsultas, async (req, res) => {
       return res.status(400).json({ error: 'Ingresa una patente válida.' });
     }
 
-    const rawTaller = req.query.id_taller;
-    const idTallerFiltro = rawTaller && /^\d+$/.test(String(rawTaller)) ? Number(rawTaller) : null;
-
-    const vehRes = idTallerFiltro
-      ? await db.query(
-          `SELECT v.id_vehiculo, v.patente, v.marca, v.modelo, v.anio, t.nombre AS nombre_taller
-           FROM vehiculo v
-           LEFT JOIN taller t ON t.id_taller = v.id_taller
-           WHERE UPPER(REPLACE(REPLACE(TRIM(v.patente), '-', ''), ' ', '')) = $1
-             AND v.id_taller = $2
-           LIMIT 1`,
-          [patente, idTallerFiltro]
-        )
-      : await db.query(
-          `SELECT v.id_vehiculo, v.patente, v.marca, v.modelo, v.anio, t.nombre AS nombre_taller
-           FROM vehiculo v
-           LEFT JOIN taller t ON t.id_taller = v.id_taller
-           WHERE UPPER(REPLACE(REPLACE(TRIM(v.patente), '-', ''), ' ', '')) = $1
-           LIMIT 1`,
-          [patente]
-        );
-
-    if (!vehRes.rows.length) {
-      return res.status(404).json({
-        error: 'No encontramos un vehículo con esa patente en nuestro taller.',
-      });
+    // El código va en una cabecera para que no quede escrito en los registros de URL
+    const codigo = String(req.get('x-codigo-seguimiento') || '').replace(/[\s-]/g, '').toUpperCase();
+    if (!/^[0-9A-F]{8}$/.test(codigo)) {
+      return res.status(400).json({ error: 'Ingresa el código de 8 caracteres que te entregó el taller.' });
     }
 
-    const vehiculo = vehRes.rows[0];
-
+    // Patente y código deben coincidir en la misma orden
     const ordRes = await db.query(
-      `SELECT id_ot, fecha_ingreso, estado
-       FROM orden_trabajo
-       WHERE id_vehiculo = $1
-       ORDER BY fecha_ingreso DESC NULLS LAST, id_ot DESC
-       LIMIT 5`,
-      [vehiculo.id_vehiculo]
+      `SELECT o.id_ot, o.fecha_ingreso, o.estado,
+              v.patente, v.marca, v.modelo, v.anio, t.nombre AS nombre_taller
+       FROM orden_trabajo o
+       JOIN vehiculo v ON v.id_vehiculo = o.id_vehiculo AND v.id_taller = o.id_taller
+       LEFT JOIN taller t ON t.id_taller = v.id_taller
+       WHERE UPPER(REPLACE(REPLACE(TRIM(v.patente), '-', ''), ' ', '')) = $1
+         AND o.codigo_seguimiento = $2
+       LIMIT 1`,
+      [patente, codigo]
     );
+
+    if (!ordRes.rows.length) {
+      return res.status(404).json({ error: 'La patente y el código no coinciden.' });
+    }
+
+    const vehiculo = ordRes.rows[0];
 
     const ordenes = ordRes.rows.map((o) => ({
       numero_orden: o.id_ot,
@@ -113,7 +99,7 @@ router.get('/:patente', limitarConsultas, async (req, res) => {
         anio: vehiculo.anio,
       },
       orden_actual: ordenes[0] || null,
-      historial: ordenes.slice(1),
+      historial: [],
     });
   } catch (error) {
     console.error('Error en GET /api/seguimiento/:patente:', error);

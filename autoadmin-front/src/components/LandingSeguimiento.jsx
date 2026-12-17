@@ -19,7 +19,8 @@ import {
   Smartphone,
   Mail,
   ArrowRight,
-  Bot
+  Bot,
+  Check
 } from 'lucide-react'
 
 /* ======================================================================
@@ -101,7 +102,7 @@ const PASOS = [
   },
   {
     titulo: 'Comparte el seguimiento',
-    detalle: 'Los clientes consultan el estado de su vehículo ingresando la patente.',
+    detalle: 'Los clientes consultan el estado de su vehículo con la patente y su código.',
     icono: Smartphone
   }
 ]
@@ -127,11 +128,65 @@ const VALORES = [
   }
 ]
 
+const CLAVE_PLAN = 'planElegidoAutoAdmin'
+
+// Precios en CLP con IVA incluido. El plan anual es un pago único anticipado por 12 meses.
+// AJUSTAR: los límites (usuarios, otMes; null = ilimitado) y las funciones de cada plan son valores de ejemplo.
+const DIAS_PRUEBA = 14
+
+const PLANES = [
+  {
+    id: 'esencial',
+    nombre: 'Esencial',
+    para: 'Para ordenar la operación diaria del taller',
+    precioMensual: 24990,
+    precioAnual: 284990,
+    usuarios: 3,
+    otMes: 100,
+    items: [
+      'Clientes y vehículos',
+      'Seguimiento por patente para tus clientes',
+      'Control de inventario y alertas de stock',
+      'Cotizaciones con PDF por correo'
+    ]
+  },
+  {
+    id: 'profesional',
+    nombre: 'Profesional',
+    para: 'Para talleres que quieren crecer con datos',
+    precioMensual: 39990,
+    precioAnual: 455990,
+    usuarios: 10,
+    otMes: null,
+    recomendado: true,
+    items: [
+      'Todo lo del plan Esencial',
+      'Reportes semanales y mensuales',
+      'Asistente con IA',
+      'Recordatorios de mantención',
+      'Predicción de fallas con tu historial'
+    ]
+  }
+]
+
+const ahorroAnual = (p) => p.precioMensual * 12 - p.precioAnual
+const descuentoAprox = (p) => Math.round((ahorroAnual(p) / (p.precioMensual * 12)) * 100)
+
+const BENEFICIOS = [
+  { texto: `${DIAS_PRUEBA} días de prueba gratuita`, icono: Clock },
+  { texto: 'Sin costo de instalación', icono: Wrench },
+  { texto: 'Capacitación inicial gratuita', icono: Eye },
+  { texto: 'Sin permanencia mínima en el plan mensual', icono: CheckCircle2 },
+  { texto: 'Acceso desde cualquier dispositivo con navegador web', icono: Smartphone },
+  { texto: 'Descuento por contratación anual', icono: Zap }
+]
+
 const SECCIONES_MENU = [
   { id: 'inicio', texto: 'Inicio' },
   { id: 'seguimiento', texto: 'Consultar patente' },
   { id: 'funciones', texto: 'Funciones' },
   { id: 'como-funciona', texto: 'Cómo funciona' },
+  { id: 'planes', texto: 'Planes' },
   { id: 'nosotros', texto: 'Nosotros' },
   { id: 'contacto', texto: 'Contacto' }
 ]
@@ -215,6 +270,14 @@ function leerTemaInicial() {
 function guardarTema(tema) {
   try {
     localStorage.setItem(CLAVE_TEMA, tema)
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
+
+function guardarPlan(datos) {
+  try {
+    localStorage.setItem(CLAVE_PLAN, JSON.stringify(datos))
   } catch {
     // Ignorar errores de almacenamiento
   }
@@ -383,6 +446,7 @@ const ESTILOS = `
 
 /* Patente como campo de búsqueda */
 .ls-formulario { max-width: 520px; display: grid; gap: 12px; }
+.ls-codigo { padding: 12px; border: 2px solid #94a3b8; border-radius: 10px; background: #fff; color: #0f172a; font: 700 18px monospace; text-align: center; letter-spacing: 2px; }
 .ls-placa {
   display: block; position: relative; cursor: text;
   background-color: #f5f5f0; color: #111827;
@@ -703,6 +767,72 @@ const ESTILOS = `
 }
 .ls-boton-primario svg { transition: transform 0.2s ease; }
 
+/* ---------- Planes ---------- */
+.ls-facturacion {
+  display: inline-flex; gap: 4px; padding: 4px; margin-bottom: clamp(22px, 4vw, 36px);
+  background-color: var(--boton); border: 1px solid var(--borde); border-radius: 12px;
+}
+.ls-facturacion button {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px;
+  background: none; border: none; border-radius: 9px; cursor: pointer;
+  color: var(--secundario); font-size: 14px; font-weight: 700;
+}
+.ls-facturacion button.on { background-color: var(--tarjeta); color: var(--texto); box-shadow: var(--sombra); }
+.ls-facturacion em {
+  font-style: normal; font-family: var(--mono); font-size: 10px; letter-spacing: 0.6px; text-transform: uppercase;
+  padding: 2px 7px; border-radius: 999px; color: #059669; background-color: color-mix(in srgb, #059669 14%, transparent);
+}
+.ls-planes-grid { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: stretch; }
+.ls-plan {
+  position: relative; display: flex; flex-direction: column; min-width: 0;
+  background-color: var(--tarjeta); border: 1px solid var(--borde);
+  border-radius: 20px; padding: clamp(20px, 3vw, 28px);
+}
+.ls-plan.destacado {
+  border-color: var(--acento);
+  box-shadow: 0 0 0 1px var(--acento), 0 18px 40px color-mix(in srgb, #2563eb 22%, transparent);
+}
+.ls-plan-insignia {
+  position: absolute; top: -12px; left: clamp(20px, 3vw, 28px);
+  padding: 4px 12px; border-radius: 999px; background-color: var(--acento); color: #ffffff;
+  font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase;
+}
+.ls-plan h3 { margin: 0 0 4px; font-size: 22px; letter-spacing: -0.4px; }
+.ls-plan-para { margin: 0 0 18px; color: var(--secundario); font-size: 14px; line-height: 1.5; }
+.ls-plan-precio { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.ls-plan-precio strong { font-size: clamp(32px, 5vw, 40px); font-weight: 800; letter-spacing: -1.2px; line-height: 1.1; }
+.ls-plan-precio span { color: var(--secundario); font-size: 13px; }
+.ls-plan-anual { margin: 6px 0 20px; min-height: 18px; font-family: var(--mono); font-size: 11px; color: var(--secundario); letter-spacing: 0.3px; }
+.ls-plan ul { list-style: none; margin: 0 0 24px; padding: 18px 0 0; border-top: 1px dashed var(--borde); display: grid; gap: 10px; }
+.ls-plan li { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; }
+.ls-plan li svg { flex-shrink: 0; margin-top: 2px; color: #059669; }
+.ls-plan-boton {
+  margin-top: auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 48px; padding: 0 20px; border-radius: 12px; cursor: pointer;
+  font-size: 15px; font-weight: 700;
+  background-color: var(--boton); color: var(--texto); border: 1px solid var(--borde);
+}
+.ls-plan.destacado .ls-plan-boton { background-color: var(--acento); color: #ffffff; border-color: var(--acento); box-shadow: 0 6px 16px rgba(37, 99, 235, 0.3); }
+.ls-plan-boton svg { transition: transform 0.2s ease; }
+
+.ls-prueba {
+  display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px; margin-bottom: 20px;
+  border: 1px solid color-mix(in srgb, #059669 45%, var(--borde)); border-radius: 14px;
+  background-color: color-mix(in srgb, #059669 8%, var(--tarjeta));
+}
+.ls-prueba svg { flex-shrink: 0; margin-top: 2px; color: #059669; }
+.ls-prueba strong { display: block; margin-bottom: 2px; font-size: 16px; }
+.ls-prueba p { margin: 0; color: var(--secundario); font-size: 14px; line-height: 1.55; }
+.ls-beneficios { list-style: none; margin: clamp(26px, 4vw, 40px) 0 0; padding: 0; display: grid; grid-template-columns: 1fr; gap: 10px; }
+.ls-beneficios li {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  border: 1px solid var(--borde); border-radius: 12px; background-color: var(--tarjeta);
+  font-size: 14px; font-weight: 600;
+}
+.ls-beneficios svg { flex-shrink: 0; color: var(--acento); }
+@media (min-width: 640px) { .ls-beneficios { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 960px) { .ls-beneficios { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
 /* ---------- Nosotros ---------- */
 .ls-nosotros { display: grid; gap: 32px; align-items: start; }
 .ls-nosotros-texto h2 { margin: 0 0 18px; font-size: clamp(28px, 5vw, 44px); font-weight: 800; letter-spacing: -1px; line-height: 1.08; }
@@ -752,7 +882,11 @@ const ESTILOS = `
   .ls-consultar:not(:disabled):hover, .ls-boton-primario:hover { background-color: #1d4ed8; }
   .ls-b:hover { border-color: color-mix(in srgb, var(--c) 55%, var(--borde)); }
   .ls-b:hover::before { opacity: 1; }
-  .ls-enlace-taller:hover svg, .ls-boton-primario:hover svg, .ls-correo:hover svg { transform: translateX(4px); }
+  .ls-enlace-taller:hover svg, .ls-boton-primario:hover svg, .ls-correo:hover svg, .ls-plan-boton:hover svg { transform: translateX(4px); }
+  .ls-plan:not(.destacado):hover { border-color: var(--acento); }
+  .ls-plan:not(.destacado) .ls-plan-boton:hover { border-color: var(--acento); }
+  .ls-plan.destacado .ls-plan-boton:hover { background-color: #1d4ed8; }
+  .ls-facturacion button:not(.on):hover { color: var(--texto); }
 }
 
 /* ---------- Responsive ---------- */
@@ -776,6 +910,15 @@ const ESTILOS = `
   .ls-pasos-f { grid-template-columns: repeat(3, 1fr); gap: 28px; }
   .ls-nodo span { display: block; }
   .ls-nodo strong { font-size: 13px; }
+}
+
+@media (min-width: 760px) {
+  .ls-planes-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 900px) and (max-width: 1199px) {
+  .ls-marca span { display: none; }
+  .ls-nav button { padding: 10px 8px; }
 }
 
 @media (min-width: 900px) {
@@ -1013,13 +1156,15 @@ function MiniFuncion({ id }) {
 
 /* ---------- Página ---------- */
 
-export default function LandingSeguimiento({ onIniciarSesion }) {
+export default function LandingSeguimiento({ onIniciarSesion, onElegirPlan }) {
   const [tema, setTema] = useState(leerTemaInicial)
   const [patente, setPatente] = useState('')
+  const [codigo, setCodigo] = useState('')
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState('')
   const [resultado, setResultado] = useState(null)
   const [paso, setPaso] = useState(0)
+  const [facturacion, setFacturacion] = useState('mensual')
   const refResultado = useRef(null)
   const refRaiz = useRef(null)
 
@@ -1084,6 +1229,13 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
     if (destino) destino.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
+  // Guarda el plan elegido (el registro lo lee de localStorage) y lleva al alta de cuenta
+  const elegirPlan = (id) => {
+    guardarPlan({ plan: id, facturacion })
+    if (onElegirPlan) onElegirPlan(id, facturacion)
+    else onIniciarSesion?.()
+  }
+
   // Luz que sigue al cursor dentro de las tarjetas de funciones
   const moverLuz = (e) => {
     const tarjeta = e.target.closest?.('.ls-b')
@@ -1103,12 +1255,20 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
       return
     }
 
+    if (codigo.length !== 8) {
+      setError('Ingresa el código de 8 caracteres que te entregó el taller.')
+      setResultado(null)
+      return
+    }
+
     setCargando(true)
     setError('')
     setResultado(null)
 
     try {
-      const respuesta = await fetch(`/api/seguimiento/${encodeURIComponent(consulta)}`)
+      const respuesta = await fetch(`/api/seguimiento/${encodeURIComponent(consulta)}`, {
+        headers: { 'x-codigo-seguimiento': codigo }
+      })
       const datos = await respuesta.json().catch(() => ({}))
 
       if (!respuesta.ok) {
@@ -1333,6 +1493,17 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
                 />
               </label>
 
+              <input
+                type="text"
+                className="ls-codigo"
+                value={codigo}
+                onChange={(e) => setCodigo(e.target.value.toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 8))}
+                placeholder="Código de seguimiento"
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="Código de seguimiento"
+              />
+
               <button type="submit" className="ls-consultar" disabled={cargando}>
                 {cargando ? <Loader2 size={18} className="ls-girar" /> : <Search size={18} />}
                 {cargando ? 'Consultando…' : 'Consultar estado'}
@@ -1448,18 +1619,118 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
           </ol>
 
           <div className="ls-cta ls-rev">
-            <button type="button" className="ls-boton-primario" onClick={onIniciarSesion}>
-              Activar cuenta para mi taller
+            <button type="button" className="ls-boton-primario" onClick={() => irA('planes')}>
+              Ver planes y activar mi cuenta
               <ArrowRight size={18} />
             </button>
           </div>
         </div>
       </section>
 
-      <section id="nosotros" className="ls-seccion">
+      <section id="planes" className="ls-seccion">
+        <div className="ls-contenedor">
+          <div className="ls-cabecera-seccion ls-rev">
+            <div className="ls-kicker">03 / Planes</div>
+            <h2>Un plan para cada tamaño de taller</h2>
+            <p>Prueba AutoAdmin sin compromiso y elige tu plan cuando estés listo.</p>
+          </div>
+
+          <div className="ls-prueba ls-rev">
+            <Clock size={22} />
+            <div>
+              <strong>{DIAS_PRUEBA} días de prueba gratuita</strong>
+              <p>
+                Acceso a todas las funciones del plan Profesional. Sin tarjeta bancaria y sin cobros
+                automáticos: al terminar, tú eliges un plan para continuar.
+              </p>
+            </div>
+          </div>
+
+          <div className="ls-facturacion ls-rev" role="group" aria-label="Modalidad de pago">
+            <button
+              type="button"
+              className={facturacion === 'mensual' ? 'on' : ''}
+              aria-pressed={facturacion === 'mensual'}
+              onClick={() => setFacturacion('mensual')}
+            >
+              Mensual
+            </button>
+            <button
+              type="button"
+              className={facturacion === 'anual' ? 'on' : ''}
+              aria-pressed={facturacion === 'anual'}
+              onClick={() => setFacturacion('anual')}
+            >
+              Anual <em>≈ 5 % dto.</em>
+            </button>
+          </div>
+
+          <div className="ls-planes-grid">
+            {PLANES.map((p, i) => {
+              const anual = facturacion === 'anual'
+              const lista = [
+                ...(anual ? ['Pago único anticipado por 12 meses', 'Precio garantizado durante ese periodo'] : []),
+                `Hasta ${p.usuarios} usuarios`,
+                p.otMes ? `${p.otMes} órdenes de trabajo al mes` : 'Órdenes de trabajo ilimitadas',
+                ...p.items
+              ]
+              return (
+                <article
+                  key={p.id}
+                  className={`ls-plan ls-rev${p.recomendado ? ' destacado' : ''}`}
+                  style={{ '--d': `${i * 0.1}s` }}
+                >
+                  {p.recomendado && <span className="ls-plan-insignia">Recomendado</span>}
+                  <h3>{p.nombre}</h3>
+                  <p className="ls-plan-para">{p.para}</p>
+
+                  <div className="ls-plan-precio">
+                    <strong>{clp(anual ? p.precioAnual : p.precioMensual)}</strong>
+                    <span>{anual ? '/año' : '/mes'} · IVA incluido</span>
+                  </div>
+                  <p className="ls-plan-anual">
+                    {anual
+                      ? `Ahorras ${clp(ahorroAnual(p))} al año (≈ ${descuentoAprox(p)} % dto.)`
+                      : 'Sin permanencia mínima'}
+                  </p>
+
+                  <ul>
+                    {lista.map((item) => (
+                      <li key={item}>
+                        <Check size={16} strokeWidth={2.4} />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <button type="button" className="ls-plan-boton" onClick={() => elegirPlan(p.id)}>
+                    Probar {DIAS_PRUEBA} días gratis
+                    <ArrowRight size={18} />
+                  </button>
+                </article>
+              )
+            })}
+          </div>
+
+          <ul className="ls-beneficios">
+            {BENEFICIOS.map((b, i) => {
+              const Icono = b.icono
+              return (
+                <li key={b.texto} className="ls-rev" style={{ '--d': `${(i % 3) * 0.08}s` }}>
+                  <Icono size={18} />
+                  <span>{b.texto}</span>
+                </li>
+              )
+            })}
+          </ul>
+          <p className="ls-nota">Precios en pesos chilenos (CLP), IVA incluido.</p>
+        </div>
+      </section>
+
+      <section id="nosotros" className="ls-seccion alt">
         <div className="ls-contenedor ls-nosotros">
           <div className="ls-nosotros-texto ls-rev">
-            <div className="ls-kicker">03 / Sobre la plataforma</div>
+            <div className="ls-kicker">04 / Sobre la plataforma</div>
             <h2>Software pensado para el trabajo real de un taller</h2>
             {PLATAFORMA.nosotros.map((parrafo) => (
               <p key={parrafo}>{parrafo}</p>
@@ -1488,10 +1759,10 @@ export default function LandingSeguimiento({ onIniciarSesion }) {
         </div>
       </section>
 
-      <section id="contacto" className="ls-seccion alt">
+      <section id="contacto" className="ls-seccion">
         <div className="ls-contenedor">
           <div className="ls-contacto-bloque ls-rev">
-            <div className="ls-kicker">04 / Contacto</div>
+            <div className="ls-kicker">05 / Contacto</div>
             <h2>¿Tienes dudas sobre el servicio?</h2>
             <p>Escríbenos por correo para consultas sobre cuentas y planes.</p>
             <a className="ls-correo" href={`mailto:${PLATAFORMA.correoSoporte}`}>

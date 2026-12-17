@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CLAVE_PLAN, PLANES_REGISTRO } from '../suscripcion/planes'
 import {
   Wrench,
   Mail,
@@ -257,6 +258,25 @@ const ESTILOS = `
 .lg-enviar:active:not(:disabled) { transform: scale(0.98); }
 .lg-enviar:disabled { opacity: 0.65; cursor: not-allowed; }
 
+.lg-planes { margin: 2px 0 16px; }
+.lg-planes-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.lg-mini-toggle { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--borde); border-radius: 10px; background-color: var(--campo); }
+.lg-mini-toggle button { border: none; background: none; color: var(--secundario); font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 7px; cursor: pointer; }
+.lg-mini-toggle button.on { background-color: #2563eb; color: #ffffff; }
+.lg-planes-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+@media (min-width: 520px) { .lg-planes-grid { grid-template-columns: 1fr 1fr; } }
+.lg-plan-op { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 11px 12px; border: 1px solid var(--borde); border-radius: 12px; background-color: var(--campo); color: var(--texto); cursor: pointer; font-family: inherit; }
+.lg-plan-op.sel { border-color: #2563eb; box-shadow: 0 0 0 1px #2563eb; }
+.lg-radio { position: relative; flex-shrink: 0; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--secundario); }
+.lg-plan-op.sel .lg-radio { border-color: #2563eb; }
+.lg-plan-op.sel .lg-radio::after { content: ''; position: absolute; inset: 2px; border-radius: 50%; background-color: #2563eb; }
+.lg-plan-tx { display: grid; gap: 2px; min-width: 0; }
+.lg-plan-tx strong { font-size: 14px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lg-plan-tx em { font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; padding: 2px 7px; border-radius: 999px; background-color: #2563eb; color: #ffffff; }
+.lg-plan-precio { font-size: 13px; font-weight: 600; }
+.lg-plan-resumen { font-size: 12px; color: var(--secundario); }
+.lg-plan-nota { margin: 8px 2px 0; font-size: 12px; line-height: 1.5; color: var(--secundario); }
+
 .lg-nota {
   display: flex; align-items: center; justify-content: center; gap: 8px;
   margin: 18px 0 0; color: var(--secundario); font-size: 12px; text-align: center; line-height: 1.5;
@@ -286,9 +306,24 @@ const ESTILOS = `
 }
 `
 
-export default function Login({ onLoginSuccess, onVolver }) {
+const formatoClp = (n) => '$' + n.toLocaleString('es-CL')
+
+// Plan y modalidad que la persona eligió en la página pública (si los hay)
+function leerEleccionPlan() {
+  try {
+    const g = JSON.parse(localStorage.getItem(CLAVE_PLAN) || 'null')
+    return {
+      plan: PLANES_REGISTRO.some((p) => p.codigo === g?.plan) ? g.plan : 'profesional',
+      facturacion: g?.facturacion === 'anual' ? 'anual' : 'mensual'
+    }
+  } catch {
+    return { plan: 'profesional', facturacion: 'mensual' }
+  }
+}
+
+export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' }) {
   const [tema, setTema] = useState(leerTemaInicial)
-  const [modo, setModo] = useState('login') // 'login' | 'registro'
+  const [modo, setModo] = useState(modoInicial) // 'login' | 'registro'
 
   // Campos compartidos
   const [email, setEmail] = useState('')
@@ -304,6 +339,18 @@ export default function Login({ onLoginSuccess, onVolver }) {
 
   const [error, setError] = useState('')
   const [cargando, setCargando] = useState(false)
+
+  // Plan elegido para después de la prueba gratuita (viene marcado desde la página pública)
+  const [eleccion, setEleccion] = useState(leerEleccionPlan)
+  const elegir = (cambio) => {
+    const nueva = { ...eleccion, ...cambio }
+    setEleccion(nueva)
+    try {
+      localStorage.setItem(CLAVE_PLAN, JSON.stringify(nueva))
+    } catch {
+      // Ignorar errores de almacenamiento
+    }
+  }
 
   const colores = TEMAS[tema]
   const esOscuro = tema === 'oscuro'
@@ -366,7 +413,9 @@ export default function Login({ onLoginSuccess, onVolver }) {
             telefono_taller: telefonoTaller.trim() || null,
             direccion_taller: direccionTaller.trim() || null,
             email: email.trim(),
-            password
+            password,
+            plan: eleccion.plan,
+            facturacion: eleccion.facturacion
           }
         : {
             email: email.trim(),
@@ -389,6 +438,13 @@ export default function Login({ onLoginSuccess, onVolver }) {
 
       localStorage.setItem('token', data.token)
       localStorage.setItem('user', JSON.stringify(data.user))
+      if (esRegistro) {
+        try {
+          localStorage.removeItem(CLAVE_PLAN)
+        } catch {
+          // Ignorar errores de almacenamiento
+        }
+      }
       onLoginSuccess(data.user)
     } catch (err) {
       setError(err.message || 'Ocurrió un error al procesar la solicitud.')
@@ -643,6 +699,49 @@ export default function Login({ onLoginSuccess, onVolver }) {
                   </div>
                 )}
               </div>
+
+              {esRegistro && (
+                <div className="lg-planes">
+                  <div className="lg-planes-cab">
+                    <span className="lg-campo-etiqueta" style={{ margin: 0 }}>Plan para después de la prueba</span>
+                    <div className="lg-mini-toggle" role="group" aria-label="Modalidad de pago">
+                      <button type="button" className={eleccion.facturacion === 'mensual' ? 'on' : ''} onClick={() => elegir({ facturacion: 'mensual' })}>
+                        Mensual
+                      </button>
+                      <button type="button" className={eleccion.facturacion === 'anual' ? 'on' : ''} onClick={() => elegir({ facturacion: 'anual' })}>
+                        Anual ≈ 5 % dto.
+                      </button>
+                    </div>
+                  </div>
+                  <div className="lg-planes-grid" role="radiogroup" aria-label="Plan">
+                    {PLANES_REGISTRO.map((p) => {
+                      const anual = eleccion.facturacion === 'anual'
+                      const sel = eleccion.plan === p.codigo
+                      return (
+                        <button
+                          key={p.codigo}
+                          type="button"
+                          role="radio"
+                          aria-checked={sel}
+                          className={`lg-plan-op${sel ? ' sel' : ''}`}
+                          onClick={() => elegir({ plan: p.codigo })}
+                        >
+                          <span className="lg-radio" />
+                          <span className="lg-plan-tx">
+                            <strong>{p.nombre}{p.recomendado && <em>Recomendado</em>}</strong>
+                            <span className="lg-plan-precio">{formatoClp(anual ? p.anual : p.mensual)} {anual ? '/año' : '/mes'} · IVA incluido</span>
+                            <span className="lg-plan-resumen">{p.resumen}</span>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <p className="lg-plan-nota">
+                    14 días gratis con todas las funciones del plan Profesional. Sin tarjeta y sin cobros
+                    automáticos: al terminar, continúas con el plan que elijas.
+                  </p>
+                </div>
+              )}
 
               <button type="submit" className="lg-enviar" disabled={cargando}>
                 {cargando ? (

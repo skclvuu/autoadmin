@@ -15,6 +15,10 @@ import Reportes from './components/Reportes'
 import ChatbotAdministrativo from './components/ChatbotAdministrativo'
 import LandingSeguimiento from './components/LandingSeguimiento'
 import ConfiguracionTaller from './components/ConfiguracionTaller'
+import { useSuscripcion } from './suscripcion/useSuscripcion'
+import PlanesContratacion from './suscripcion/PlanesContratacion'
+import MiSuscripcion from './suscripcion/MiSuscripcion'
+import { BannerPrueba, FuncionExclusiva, PantallaSinSuscripcion, AvisoLimite } from './suscripcion/avisos'
 import { iniciarTutorial, cerrarTutorial } from './tutorial'
 import { construirPasosTutorial } from './tutorialPasos'
 
@@ -96,13 +100,15 @@ function App() {
 
   // false = se ve la página pública de seguimiento; true = se ve el login del personal
   const [mostrarLogin, setMostrarLogin] = useState(false)
+  const [modoLoginInicial, setModoLoginInicial] = useState('login') // 'login' | 'registro'
 
+  // La vista actual se guarda por pestaña (sessionStorage): así abrir otra pestaña no cambia esta
   const [vistaActual, setVistaActual] = useState(() => {
-    return localStorage.getItem('vistaAutoAdmin') || null
+    return sessionStorage.getItem('vistaAutoAdmin') || null
   })
 
   const [opcionLateralActiva, setOpcionLateralActiva] = useState(() => {
-    const vistaGuardada = localStorage.getItem('vistaAutoAdmin')
+    const vistaGuardada = sessionStorage.getItem('vistaAutoAdmin')
     return vistaGuardada ? (OPCION_INICIAL_POR_MODULO[vistaGuardada] || '') : ''
   })
 
@@ -132,12 +138,12 @@ function App() {
 
   useEffect(() => {
     if (vistaActual) {
-      localStorage.setItem('vistaAutoAdmin', vistaActual)
+      sessionStorage.setItem('vistaAutoAdmin', vistaActual)
       const opcionPendiente = opcionPendienteRef.current
       opcionPendienteRef.current = null
       setOpcionLateralActiva(opcionPendiente || OPCION_INICIAL_POR_MODULO[vistaActual] || '')
     } else {
-      localStorage.removeItem('vistaAutoAdmin')
+      sessionStorage.removeItem('vistaAutoAdmin')
       setOpcionLateralActiva('')
     }
   }, [vistaActual])
@@ -297,7 +303,8 @@ function App() {
     setCerrandoAlertaStock(false)
     localStorage.removeItem('token')
     localStorage.removeItem('user')
-    localStorage.removeItem('vistaAutoAdmin')
+    sessionStorage.removeItem('vistaAutoAdmin')
+    localStorage.removeItem('vistaAutoAdmin') // clave antigua (versiones anteriores)
     sessionStorage.removeItem('alertaStockVista')
     setMostrarAlertaStock(false)
     setVistaActual(null)
@@ -306,6 +313,14 @@ function App() {
   }
 
   const abrirLogin = () => {
+    setModoLoginInicial('login')
+    window.history.pushState({ login: true }, '')
+    setMostrarLogin(true)
+  }
+
+  // Desde la página pública, al elegir un plan: abre directamente "Crear cuenta"
+  const abrirRegistro = () => {
+    setModoLoginInicial('registro')
     window.history.pushState({ login: true }, '')
     setMostrarLogin(true)
   }
@@ -411,6 +426,10 @@ function App() {
     if (!user) cerrarTutorial()
   }, [user])
 
+  // Suscripción del taller: plan, prueba de 14 días y funciones habilitadas
+  const suscripcion = useSuscripcion(user)
+  const [mostrarPlanes, setMostrarPlanes] = useState(false) // false, o el motivo por el que se abre
+
   // ---------- SIN SESIÓN ----------
   if (!user) {
     // Login del personal (se abre desde "Acceso personal")
@@ -418,6 +437,7 @@ function App() {
       return (
         <Login
           onVolver={cerrarLogin}
+          modoInicial={modoLoginInicial}
           onLoginSuccess={(usuarioLogueado) => {
             setVistaActual(null)
             setMostrarLogin(false)
@@ -428,10 +448,48 @@ function App() {
     }
 
     // Página pública: presentación + seguimiento por patente
-    return <LandingSeguimiento onIniciarSesion={abrirLogin} />
+    return <LandingSeguimiento onIniciarSesion={abrirLogin} onElegirPlan={abrirRegistro} />
   }
 
   // ---------- CON SESIÓN ----------
+  // Prueba o plan vencidos: pantalla obligatoria para elegir un plan
+  if (suscripcion.cargada && !suscripcion.acceso) {
+    return (
+      <PantallaSinSuscripcion
+        suscripcion={suscripcion}
+        esAdmin={tienePermisoModulo(user.rol, 'Mi taller')}
+        onCerrarSesion={handleLogout}
+      />
+    )
+  }
+
+  const avisosSuscripcion = (
+    <>
+      <BannerPrueba
+        suscripcion={suscripcion}
+        onElegirPlan={() => setMostrarPlanes('Elige el plan con el que quieres continuar.')}
+      />
+      {suscripcion.aviso && (
+        <AvisoLimite
+          aviso={suscripcion.aviso}
+          onCerrar={suscripcion.cerrarAviso}
+          onMejorar={() => {
+            setMostrarPlanes(suscripcion.aviso.error)
+            suscripcion.cerrarAviso()
+          }}
+        />
+      )}
+      {mostrarPlanes && (
+        <PlanesContratacion
+          planes={suscripcion.datos?.planes || []}
+          suscripcion={suscripcion.datos?.suscripcion}
+          motivo={mostrarPlanes}
+          onCerrar={() => setMostrarPlanes(false)}
+        />
+      )}
+    </>
+  )
+
   if (!vistaActual) {
     return (
       <>
@@ -442,14 +500,23 @@ function App() {
           puedeVerModulo={(nombre) => tienePermisoModulo(user?.rol, nombre)}
           onIniciarTutorial={iniciarRecorrido}
         />
-        <ChatbotAdministrativo user={user} />
+        {suscripcion.tieneFuncion('ia') && <ChatbotAdministrativo user={user} />}
+        {avisosSuscripcion}
       </>
     )
   }
 
   // Pantalla propia, sin menú lateral
   if (vistaActual === 'Mi taller' && tienePermisoModulo(user.rol, vistaActual)) {
-    return <ConfiguracionTaller onVolver={() => seleccionarVista(null)} />
+    return (
+      <>
+        <ConfiguracionTaller onVolver={() => seleccionarVista(null)} />
+        <div style={{ maxWidth: '860px', margin: '0 auto', padding: '8px 16px 56px', color: 'var(--text-main)' }}>
+          <MiSuscripcion />
+        </div>
+        {avisosSuscripcion}
+      </>
+    )
   }
 
   return (
@@ -472,7 +539,11 @@ function App() {
           <button
             type="button"
             data-tour="asistente-ia"
-            onClick={() => window.dispatchEvent(new Event('autoadmin-ia:alternar'))}
+            onClick={() =>
+              suscripcion.tieneFuncion('ia')
+                ? window.dispatchEvent(new Event('autoadmin-ia:alternar'))
+                : setMostrarPlanes('El asistente AutoAdmin IA es exclusivo del plan Profesional.')
+            }
             title="Abrir asistente AutoAdmin IA"
             aria-label="Abrir asistente AutoAdmin IA"
             style={{
@@ -561,13 +632,19 @@ function App() {
           <Cotizaciones seccionActiva={opcionLateralActiva} />
         )}
         {vistaActual === 'Inventario' && <Inventario seccionActiva={opcionLateralActiva} />}
-        {vistaActual === 'Reportes' && <Reportes seccionActiva={opcionLateralActiva} />}
+        {vistaActual === 'Reportes' && (
+          suscripcion.tieneFuncion('reportes')
+            ? <Reportes seccionActiva={opcionLateralActiva} />
+            : <FuncionExclusiva nombre="Reportes" onMejorar={() => setMostrarPlanes('Los reportes son exclusivos del plan Profesional.')} />
+        )}
         {vistaActual === 'Gestión de Personal' && (
           <Trabajadores seccionActiva={opcionLateralActiva} />
         )}
       </main>
 
-      <ChatbotAdministrativo user={user} ocultarBoton />
+      {suscripcion.tieneFuncion('ia') && <ChatbotAdministrativo user={user} ocultarBoton />}
+
+      {avisosSuscripcion}
 
       {/* Notificación flotante (toast) de stock crítico */}
       {mostrarAlertaStock && (
@@ -586,7 +663,7 @@ function App() {
           <style>{`
             .toast-stock {
               position: fixed;
-              top: 24px;
+              bottom: 24px;
               right: 24px;
               width: calc(100% - 32px);
               max-width: 370px;

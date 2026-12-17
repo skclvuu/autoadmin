@@ -372,7 +372,16 @@ export default function Reportes({ seccionActiva = 'ordenes' }) {
       { titulo: 'Órdenes asignadas', valor: (f) => f.asignadas, derecha: true },
       { titulo: 'Terminadas', valor: (f) => f.terminadas, derecha: true }
     ]
+    const porTipo = datos.por_tipo || []
+    const columnasTipo = [
+      { titulo: 'Tipo de servicio', valor: (f) => ({ rapida: 'Rápida', completa: 'Completa' }[f.tipo] || 'Sin clasificar') },
+      { titulo: 'Terminadas', valor: (f) => f.terminadas, derecha: true },
+      { titulo: 'Facturado', valor: (f) => Math.round(f.facturado), mostrar: (f) => dinero(f.facturado), derecha: true },
+      { titulo: 'Promedio por orden', valor: (f) => Math.round(f.facturado / f.terminadas), mostrar: (f) => dinero(f.facturado / f.terminadas), derecha: true }
+    ]
+
     const columnasListado = [
+      { titulo: 'Tipo', valor: (f) => ({ rapida: 'Rápida', completa: 'Completa' }[f.tipo_servicio] || 'Sin clasificar') },
       { titulo: 'OT', valor: (f) => f.id_ot, mostrar: (f) => `#${f.id_ot}` },
       { titulo: 'Ingreso', valor: (f) => f.fecha_ingreso, mostrar: (f) => fechaCorta(f.fecha_ingreso) },
       { titulo: 'Cierre', valor: (f) => f.fecha_cierre || '', mostrar: (f) => fechaCorta(f.fecha_cierre) },
@@ -395,6 +404,15 @@ export default function Reportes({ seccionActiva = 'ordenes' }) {
             detalle="De ingreso a término"
           />
         </div>
+
+        <Bloque
+          titulo="Rápida vs. completa"
+          nota="Órdenes terminadas en el período, sin IVA"
+          onExportar={() => descargarCSV(`ordenes_por_tipo_${sufijoArchivo}.csv`, columnasTipo, porTipo)}
+          deshabilitarExportar={porTipo.length === 0}
+        >
+          <Tabla columnas={columnasTipo} filas={porTipo} />
+        </Bloque>
 
         <Bloque
           titulo="Órdenes por estado"

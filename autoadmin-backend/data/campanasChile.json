@@ -1,0 +1,194 @@
+{
+  "revision": "2026-12-16",
+  "fuente": "SERNAC — Alertas de Seguridad (Chile)",
+  "portal": "https://www.sernac.cl/portal/619/w3-article-22031.html",
+  "orientacion": "https://www.conaset.cl/area-vehiculos/alertas-de-seguridad-recalls/index.html",
+  "campanas": [
+    {
+      "id": "25026V01",
+      "marca": "Mazda",
+      "modeloBase": "BT-50",
+      "modelos": [
+        "BT50",
+        "BT-50"
+      ],
+      "desde": 2024,
+      "hasta": 2025,
+      "fecha": "2025-03-07",
+      "alcance": "Vehículos comercializados en Chile 2024–2025; campaña AS004A, 96 unidades informadas.",
+      "defecto": "Soldadura deficiente del soporte izquierdo de la ballesta.",
+      "url": "https://www.sernac.cl/portal/619/w3-article-84249.html"
+    },
+    {
+      "id": "24077V01",
+      "marca": "Mazda",
+      "modeloBase": "BT-50",
+      "modelos": [
+        "BT-50 TF",
+        "BT50TF"
+      ],
+      "desde": 2020,
+      "hasta": 2022,
+      "fecha": "2024-08-08",
+      "alcance": "BT-50 generación TF, fabricados 2020–2022; campaña AR039A, 595 unidades informadas.",
+      "defecto": "Defecto informado en la manguera de combustible.",
+      "url": "https://www.sernac.cl/portal/619/w3-article-81439.html"
+    },
+    {
+      "id": "23109V01",
+      "marca": "Mazda",
+      "modeloBase": "BT-50",
+      "modelos": [
+        "BT-50 TF",
+        "BT50TF"
+      ],
+      "desde": 2021,
+      "hasta": 2023,
+      "fecha": "2024-08-08",
+      "alcance": "BT-50 TF, periodo 2021–2023; publicación ampliada, campaña AP066A, 2.262 unidades informadas.",
+      "defecto": "Defecto informado en la manguera de combustible.",
+      "url": "https://www.sernac.cl/portal/619/w3-article-81760.html"
+    },
+    {
+      "id": "19032V01",
+      "marca": "Mazda",
+      "modeloBase": "BT-50",
+      "modelos": [
+        "BT-50"
+      ],
+      "desde": 2016,
+      "hasta": 2018,
+      "fecha": "2019-05-06",
+      "alcance": "New BT-50 Euro 5, motores 2.2 y 3.2, 4x2 y 4x4, vendidos en Chile entre septiembre de 2016 y diciembre de 2018.",
+      "defecto": "Longitud incorrecta de la manguera del freno delantero, con posible deterioro y fuga de líquido.",
+      "url": "https://www.sernac.cl/portal/607/w3-article-56122.html"
+    },
+    {
+      "id": "SERNAC-54503",
+      "marca": "Mazda",
+      "modeloBase": "BT-50",
+      "modelos": [
+        "BT-50"
+      ],
+      "desde": 2014,
+      "hasta": 2018,
+      "fecha": "2018-11-26",
+      "alcance": "New BT-50 Euro 5, motores 2.2 y 3.2; venta en Chile del 01-08-2014 al 05-04-2018; campaña Dry Grass.",
+      "defecto": "Material vegetal seco puede acumularse cerca del filtro de partículas (DPF) y llegar a encenderse.",
+      "url": "https://www.sernac.cl/portal/618/w3-article-54503.html"
+    },
+    {
+      "id": "SERNAC-5292",
+      "marca": "Mazda",
+      "modeloBase": "BT-50",
+      "modelos": [
+        "BT-50"
+      ],
+      "desde": 2006,
+      "hasta": 2011,
+      "fecha": "2017-03-14",
+      "alcance": "Vehículos vendidos en Chile entre marzo de 2006 y diciembre de 2011.",
+      "defecto": "Posible falta de accionamiento del inflador del airbag del pasajero durante una colisión.",
+      "url": "https://www.sernac.cl/portal/618/w3-article-5292.html"
+    },
+    {
+      "id": "SERNAC-5303",
+      "marca": "Mazda",
+      "modeloBase": "BT-50",
+      "modelos": [
+        "BT-50"
+      ],
+      "desde": 2011,
+      "hasta": 2012,
+      "fecha": "2017-03-17",
+      "alcance": "Vehículos vendidos en Chile entre diciembre de 2011 y diciembre de 2012.",
+      "defecto": "Defecto informado en el sensor de velocidad de salida de la caja de cambios.",
+      "url": "https://www.sernac.cl/portal/619/w3-article-5303.html"
+    },
+    {
+      "id": "24051V01",
+      "marca": "Toyota",
+      "modeloBase": "Hilux",
+      "modelos": [
+        "Hilux GR"
+      ],
+      "desde": 2023,
+      "hasta": 2024,
+      "fecha": "2024-05-30",
+      "alcance": "Hilux GR vendidos en Chile 2023–2024; campaña 24SD-004-062, 120 unidades.",
+      "defecto": "Posible defecto de los soportes de las barras deportivas.",
+      "url": "https://sernac.cl/portal/619/w3-article-80352.html"
+    },
+    {
+      "id": "SERNAC-52969",
+      "marca": "Nissan",
+      "modeloBase": "NP300",
+      "modelos": [
+        "NP300",
+        "NP 300"
+      ],
+      "desde": 2015,
+      "hasta": 2018,
+      "fecha": "2018-08-07",
+      "alcance": "NP300 de origen mexicano vendidas en Chile entre septiembre de 2015 y mayo de 2018.",
+      "defecto": "Apriete potencialmente incorrecto del perno de extensión de la columna de dirección.",
+      "url": "https://www.sernac.cl/portal/619/w3-article-52969.html"
+    },
+    {
+      "id": "SERNAC-86801-ACCENT",
+      "marca": "Hyundai",
+      "modeloBase": "Accent",
+      "modelos": [
+        "Accent RB"
+      ],
+      "desde": 2010,
+      "hasta": 2014,
+      "fecha": "2025-08-21",
+      "alcance": "Accent RB 2010–2014 según detalle específico de modelo; publicación agrupa otros modelos y periodos.",
+      "defecto": "Posible cortocircuito en el módulo de multifusibles del sistema HECU.",
+      "url": "https://www.sernac.cl/portal/619/w3-article-86801.html"
+    },
+    {
+      "id": "20078V01-HILUX",
+      "marca": "Toyota",
+      "modeloBase": "Hilux",
+      "modelos": [
+        "Hilux"
+      ],
+      "desde": 2018,
+      "hasta": 2020,
+      "fecha": "2021-05-10",
+      "alcance": "Hilux IMV 2018–2020 según tabla específica de la ampliación, código de modelo 578W, campaña 20SMD-004.",
+      "defecto": "Posible desperfecto en la bomba de combustible.",
+      "url": "https://www.sernac.cl/portal/619/w3-article-62766.html"
+    },
+    {
+      "id": "21077V01",
+      "marca": "Toyota",
+      "modeloBase": "Corolla",
+      "modelos": [
+        "Corolla Hatchback"
+      ],
+      "desde": 2019,
+      "hasta": 2020,
+      "fecha": "2021-08-09",
+      "alcance": "Corolla Hatchback de origen británico vendido en Chile entre marzo de 2019 y agosto de 2020; campaña 21SMD-041.",
+      "defecto": "Posible desperfecto de la bomba de combustible de alta presión.",
+      "url": "https://www.sernac.cl/portal/619/w3-article-63065.html"
+    },
+    {
+      "id": "SERNAC-3690",
+      "marca": "Chevrolet",
+      "modeloBase": "Sail",
+      "modelos": [
+        "Sail"
+      ],
+      "desde": 2010,
+      "hasta": 2013,
+      "fecha": "2014-01-23",
+      "alcance": "Sedán Sail 1.4 L, transmisión manual, de origen chino, vendidos entre noviembre de 2010 y octubre de 2013.",
+      "defecto": "Posible fractura de un soporte de la bomba de combustible, con pérdida de presión o fuga.",
+      "url": "https://www.sernac.cl/portal/619/w3-article-3690.html"
+    }
+  ]
+}

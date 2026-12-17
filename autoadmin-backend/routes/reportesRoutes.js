@@ -74,7 +74,7 @@ router.get('/ordenes', async (req, res) => {
     const taller = req.idTaller;
     const LIMITE = 500;
 
-    const [kpiRes, estadosRes, mecanicosRes, listadoRes] = await Promise.all([
+    const [kpiRes, estadosRes, mecanicosRes, listadoRes, tiposRes] = await Promise.all([
       db.query(
         `SELECT
            COUNT(*) FILTER (
@@ -113,6 +113,7 @@ router.get('/ordenes', async (req, res) => {
                 TO_CHAR(o.fecha_ingreso, 'YYYY-MM-DD') AS fecha_ingreso,
                 TO_CHAR(o.fecha_cierre, 'YYYY-MM-DD') AS fecha_cierre,
                 o.estado,
+                o.tipo_servicio,
                 v.patente,
                 c.nombre_razon_social AS cliente,
                 COALESCE(STRING_AGG(DISTINCT m.nombre, ', '), '') AS mecanicos,
@@ -128,6 +129,18 @@ router.get('/ordenes', async (req, res) => {
          ORDER BY o.fecha_ingreso DESC, o.id_ot DESC
          LIMIT ${LIMITE + 1}`,
         [taller, desde, hasta]
+      ),
+      // Órdenes terminadas y facturado del período según tipo de servicio
+      db.query(
+        `SELECT COALESCE(o.tipo_servicio, 'sin_clasificar') AS tipo,
+                COUNT(*)::int AS terminadas,
+                COALESCE(SUM(o.total_estimado), 0)::float AS facturado
+         FROM orden_trabajo o
+         WHERE o.id_taller = $1 AND o.estado = 'Terminado'
+           AND COALESCE(o.fecha_cierre, o.fecha_ingreso) BETWEEN $2::date AND $3::date
+         GROUP BY 1
+         ORDER BY facturado DESC`,
+        [taller, desde, hasta]
       )
     ]);
 
@@ -137,6 +150,7 @@ router.get('/ordenes', async (req, res) => {
       kpi: kpiRes.rows[0],
       por_estado: estadosRes.rows,
       por_mecanico: mecanicosRes.rows,
+      por_tipo: tiposRes.rows,
       listado: truncado ? listadoRes.rows.slice(0, LIMITE) : listadoRes.rows,
       truncado
     });
