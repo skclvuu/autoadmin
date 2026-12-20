@@ -646,7 +646,6 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
                     <th style={{ padding: '12px 8px', fontWeight: '600' }}>Stock</th>
                     <th style={{ padding: '12px 8px', fontWeight: '600' }}>Mínimo</th>
                     <th style={{ padding: '12px 8px', fontWeight: '600' }}>Estado</th>
-                    <th style={{ padding: '12px 8px', fontWeight: '600' }}>Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -693,15 +692,6 @@ export default function Inventario({ seccionActiva = 'gestion' }) {
                           >
                             {agotado ? 'AGOTADO' : 'CRÍTICO'}
                           </span>
-                        </td>
-                        <td style={{ padding: '14px 8px' }}>
-                          <button
-                            type="button"
-                            onClick={() => ajustarStockRapido(item, Math.max(1, Number(item.min) + 1 - Number(item.stock)))}
-                            style={{ backgroundColor: 'transparent', border: '1px solid var(--border-color)', color: 'var(--text-main)', padding: '5px 12px', borderRadius: '6px', fontSize: '12px', cursor: 'pointer', fontWeight: '500' }}
-                          >
-                            Reponer
-                          </button>
                         </td>
                       </tr>
                     )
