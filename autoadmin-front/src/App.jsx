@@ -98,9 +98,18 @@ function App() {
     }
   })
 
+  // Token de recuperación de contraseña (llega en el enlace del correo: /?reset=TOKEN)
+  const [tokenReset] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('reset') || ''
+    } catch {
+      return ''
+    }
+  })
+
   // false = se ve la página pública de seguimiento; true = se ve el login del personal
-  const [mostrarLogin, setMostrarLogin] = useState(false)
-  const [modoLoginInicial, setModoLoginInicial] = useState('login') // 'login' | 'registro'
+  const [mostrarLogin, setMostrarLogin] = useState(Boolean(tokenReset))
+  const [modoLoginInicial, setModoLoginInicial] = useState(tokenReset ? 'restablecer' : 'login') // 'login' | 'registro' | 'restablecer'
 
   // La vista actual se guarda por pestaña (sessionStorage): así abrir otra pestaña no cambia esta
   const [vistaActual, setVistaActual] = useState(() => {
@@ -326,6 +335,9 @@ function App() {
   }
 
   const cerrarLogin = () => {
+    if (window.location.search.includes('reset=')) {
+      window.history.replaceState({}, '', window.location.pathname)
+    }
     if (window.history.state?.login) {
       window.history.back() // el evento popstate oculta el login
     } else {
@@ -438,6 +450,7 @@ function App() {
         <Login
           onVolver={cerrarLogin}
           modoInicial={modoLoginInicial}
+          tokenInicial={tokenReset}
           onLoginSuccess={(usuarioLogueado) => {
             setVistaActual(null)
             setMostrarLogin(false)

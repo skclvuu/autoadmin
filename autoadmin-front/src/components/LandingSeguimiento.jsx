@@ -361,7 +361,7 @@ const ESTILOS = `
   display: flex; align-items: center; justify-content: center;
   box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
 }
-.ls-marca strong { display: block; font-size: 20px; font-weight: 700; letter-spacing: -0.4px; line-height: 1.2; }
+.ls-marca strong { display: block; font-size: 20px; font-weight: 700; letter-spacing: -0.4px; line-height: 1.2; white-space: nowrap; }
 .ls-marca span { display: block; color: var(--secundario); font-size: 12px; line-height: 1.3; }
 
 .ls-nav { display: none; align-items: center; gap: 4px; }
@@ -386,6 +386,7 @@ const ESTILOS = `
   font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
 }
 .ls-acceso svg { color: var(--acento); }
+.ls-acceso-corto { display: none; }
 
 .ls-nav-movil {
   display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
@@ -892,7 +893,15 @@ const ESTILOS = `
 /* ---------- Responsive ---------- */
 @media (max-width: 480px) {
   .ls-marca span { display: none; }
-  .ls-acceso { padding: 9px 12px; }
+  .ls-header-fila { gap: 8px; }
+  .ls-marca { gap: 10px; }
+  .ls-logo { width: 38px; height: 38px; border-radius: 11px; }
+  .ls-marca strong { font-size: 18px; }
+  .ls-acciones { gap: 8px; }
+  .ls-icono-btn { width: 40px; height: 40px; }
+  .ls-acceso { padding: 9px 12px; min-height: 40px; }
+  .ls-acceso-largo { display: none; }
+  .ls-acceso-corto { display: inline; }
   .ls-placa { padding: 6px 12px 8px; }
   .ls-valor { grid-template-columns: 1fr auto; }
   .ls-valor-n { display: none; }
@@ -1339,7 +1348,8 @@ export default function LandingSeguimiento({ onIniciarSesion, onElegirPlan }) {
 
             <button type="button" className="ls-acceso" onClick={onIniciarSesion}>
               <Lock size={16} />
-              <span>Ingresar / Cuenta</span>
+              <span className="ls-acceso-largo">Ingresar / Cuenta</span>
+              <span className="ls-acceso-corto">Ingresar</span>
             </button>
           </div>
         </div>

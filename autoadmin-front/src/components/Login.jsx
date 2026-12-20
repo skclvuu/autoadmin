@@ -20,7 +20,8 @@ import {
   Building2,
   Phone,
   MapPin,
-  FileText
+  FileText,
+  CheckCircle2
 } from 'lucide-react'
 
 const CLAVE_TEMA = 'temaMenuAutoAdmin'
@@ -283,6 +284,21 @@ const ESTILOS = `
 }
 .lg-nota svg { flex-shrink: 0; color: #059669; }
 
+.lg-olvido-fila { display: flex; justify-content: flex-end; margin-top: -4px; }
+.lg-enlace {
+  background: none; border: none; padding: 6px 0; min-height: 32px;
+  color: var(--insignia-texto); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.lg-enlace-centro { display: block; margin: 14px auto 0; }
+.lg-exito {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 14px; border-radius: 12px; margin-bottom: 14px;
+  font-size: 13px; line-height: 1.45;
+  background-color: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #059669;
+}
+.lg-exito svg { flex-shrink: 0; margin-top: 1px; }
+
 .lg-girar { animation: lg-girar 0.9s linear infinite; }
 @keyframes lg-girar { to { transform: rotate(360deg); } }
 
@@ -321,9 +337,9 @@ function leerEleccionPlan() {
   }
 }
 
-export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' }) {
+export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login', tokenInicial = '' }) {
   const [tema, setTema] = useState(leerTemaInicial)
-  const [modo, setModo] = useState(modoInicial) // 'login' | 'registro'
+  const [modo, setModo] = useState(modoInicial) // 'login' | 'registro' | 'olvido' | 'restablecer'
 
   // Campos compartidos
   const [email, setEmail] = useState('')
@@ -339,6 +355,7 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
 
   const [error, setError] = useState('')
   const [cargando, setCargando] = useState(false)
+  const [exito, setExito] = useState('')
 
   // Plan elegido para después de la prueba gratuita (viene marcado desde la página pública)
   const [eleccion, setEleccion] = useState(leerEleccionPlan)
@@ -355,6 +372,24 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
   const colores = TEMAS[tema]
   const esOscuro = tema === 'oscuro'
   const esRegistro = modo === 'registro'
+  const esOlvido = modo === 'olvido'
+  const esRestablecer = modo === 'restablecer'
+  const esRecuperacion = esOlvido || esRestablecer
+
+  const textoCargando = esRegistro
+    ? 'Creando cuenta…'
+    : esOlvido
+      ? 'Enviando…'
+      : esRestablecer
+        ? 'Guardando…'
+        : 'Ingresando…'
+  const textoEnviar = esRegistro
+    ? 'Crear cuenta y entrar'
+    : esOlvido
+      ? 'Enviar enlace de recuperación'
+      : esRestablecer
+        ? 'Guardar nueva contraseña'
+        : 'Ingresar'
 
   const variablesTema = {
     '--fondo': colores.fondo,
@@ -380,12 +415,73 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
   const cambiarModo = (nuevoModo) => {
     setModo(nuevoModo)
     setError('')
+    setExito('')
     setMostrarClave(false)
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+    setExito('')
+
+    // 1) Pedir el enlace de recuperación
+    if (esOlvido) {
+      setCargando(true)
+      try {
+        const response = await fetch('/api/auth/olvide-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: email.trim() })
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) {
+          throw new Error(data.error || 'No se pudo enviar el correo de recuperación.')
+        }
+        setExito(
+          data.mensaje ||
+            'Si el correo está registrado, te enviamos un enlace para restablecer tu contraseña. Revisa también la carpeta de spam.'
+        )
+      } catch (err) {
+        setError(err.message || 'Ocurrió un error al procesar la solicitud.')
+      } finally {
+        setCargando(false)
+      }
+      return
+    }
+
+    // 2) Guardar la nueva contraseña (llega desde el enlace del correo)
+    if (esRestablecer) {
+      if (password.length < 6) {
+        setError('La contraseña debe tener al menos 6 caracteres.')
+        return
+      }
+      if (password !== confirmarPassword) {
+        setError('Las contraseñas no coinciden.')
+        return
+      }
+      setCargando(true)
+      try {
+        const response = await fetch('/api/auth/restablecer-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: tokenInicial, password })
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) {
+          throw new Error(data.error || 'El enlace no es válido o ya venció. Solicita uno nuevo.')
+        }
+        setPassword('')
+        setConfirmarPassword('')
+        setExito('Tu contraseña fue actualizada. Ya puedes iniciar sesión.')
+        // Quita el token de la dirección para que no quede en el historial
+        window.history.replaceState({}, '', window.location.pathname)
+      } catch (err) {
+        setError(err.message || 'Ocurrió un error al procesar la solicitud.')
+      } finally {
+        setCargando(false)
+      }
+      return
+    }
 
     if (esRegistro) {
       if (!nombreTaller.trim()) {
@@ -521,6 +617,7 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
               </div>
             </div>
 
+            {!esRecuperacion && (
             <div className="lg-tabs" role="tablist" aria-label="Modo de acceso">
               <button
                 type="button"
@@ -541,17 +638,22 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
                 Crear cuenta
               </button>
             </div>
+            )}
 
             <div>
               <div className="lg-insignia">
                 <ShieldCheck size={14} />
-                {esRegistro ? 'Registro de nuevo taller mecánico' : 'Acceso para talleres registrados'}
+                {esRegistro ? 'Registro de nuevo taller mecánico' : esRecuperacion ? 'Recuperación de acceso' : 'Acceso para talleres registrados'}
               </div>
-              <h1>{esRegistro ? 'Crear cuenta' : 'Bienvenido'}</h1>
+              <h1>{esRegistro ? 'Crear cuenta' : esOlvido ? 'Recuperar contraseña' : esRestablecer ? 'Nueva contraseña' : 'Bienvenido'}</h1>
               <p className="lg-subtitulo">
                 {esRegistro
                   ? 'Registra tu taller para comenzar a administrar clientes, vehículos, órdenes e inventario.'
-                  : 'Ingresa con tu cuenta para administrar tu taller mecánico.'}
+                  : esOlvido
+                    ? 'Ingresa el correo de tu cuenta y te enviaremos un enlace para crear una nueva contraseña.'
+                    : esRestablecer
+                      ? 'Elige una nueva contraseña para tu cuenta.'
+                      : 'Ingresa con tu cuenta para administrar tu taller mecánico.'}
               </p>
             </div>
 
@@ -562,6 +664,20 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
               </div>
             )}
 
+            {exito && (
+              <div className="lg-exito" role="status">
+                <CheckCircle2 size={18} />
+                <span>{exito}</span>
+              </div>
+            )}
+
+            {exito && esRecuperacion ? (
+              <button type="button" className="lg-enviar" onClick={() => cambiarModo('login')}>
+                Ir a iniciar sesión
+                <ArrowRight size={18} />
+              </button>
+            ) : (
+            <>
             <form className="lg-form" onSubmit={handleSubmit}>
               {esRegistro && (
                 <>
@@ -634,6 +750,7 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
                 </>
               )}
 
+              {!esRestablecer && (
               <div>
                 <label htmlFor="lg-email" className="lg-campo-etiqueta">
                   {esRegistro ? 'Correo del administrador *' : 'Correo de acceso'}
@@ -651,11 +768,13 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
                   />
                 </div>
               </div>
+              )}
 
-              <div className={esRegistro ? 'lg-fila-doble' : undefined}>
+              {!esOlvido && (
+              <div className={esRegistro || esRestablecer ? 'lg-fila-doble' : undefined}>
                 <div>
                   <label htmlFor="lg-clave" className="lg-campo-etiqueta">
-                    {esRegistro ? 'Contraseña (mín. 6) *' : 'Contraseña'}
+                    {esRegistro ? 'Contraseña (mín. 6) *' : esRestablecer ? 'Nueva contraseña (mín. 6) *' : 'Contraseña'}
                   </label>
                   <div className="lg-campo">
                     <Lock size={19} />
@@ -665,7 +784,7 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Contraseña"
-                      autoComplete={esRegistro ? 'new-password' : 'current-password'}
+                      autoComplete={esRegistro || esRestablecer ? 'new-password' : 'current-password'}
                       required
                     />
                     <button
@@ -679,7 +798,7 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
                   </div>
                 </div>
 
-                {esRegistro && (
+                {(esRegistro || esRestablecer) && (
                   <div>
                     <label htmlFor="lg-clave-confirmar" className="lg-campo-etiqueta">
                       Confirmar contraseña *
@@ -699,6 +818,15 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
                   </div>
                 )}
               </div>
+              )}
+
+              {modo === 'login' && (
+                <div className="lg-olvido-fila">
+                  <button type="button" className="lg-enlace" onClick={() => cambiarModo('olvido')}>
+                    ¿Olvidaste tu contraseña?
+                  </button>
+                </div>
+              )}
 
               {esRegistro && (
                 <div className="lg-planes">
@@ -747,16 +875,23 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
                 {cargando ? (
                   <>
                     <Loader2 size={18} className="lg-girar" />
-                    {esRegistro ? 'Creando cuenta…' : 'Ingresando…'}
+                    {textoCargando}
                   </>
                 ) : (
                   <>
-                    {esRegistro ? 'Crear cuenta y entrar' : 'Ingresar'}
+                    {textoEnviar}
                     <ArrowRight size={18} />
                   </>
                 )}
               </button>
             </form>
+            {esRecuperacion && (
+              <button type="button" className="lg-enlace lg-enlace-centro" onClick={() => cambiarModo('login')}>
+                Volver a iniciar sesión
+              </button>
+            )}
+            </>
+            )}
 
             <p className="lg-nota">
               <ShieldCheck size={15} />
@@ -767,4 +902,4 @@ export default function Login({ onLoginSuccess, onVolver, modoInicial = 'login' 
       </div>
     </div>
   )
-}
+}
