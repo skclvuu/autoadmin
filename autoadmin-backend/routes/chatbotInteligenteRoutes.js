@@ -14,6 +14,16 @@ const FORMATO = n => '$' + Number(n || 0).toLocaleString('es-CL', {maximumFracti
 const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const rol = req => req.usuario?.rol === 'Admin' ? 'Administrador' : String(req.usuario?.rol || '');
 const can = (req,area) => area === 'mecanicos' ? rol(req) === 'Administrador' : area === 'cotizaciones' || area === 'clientes' ? ['Administrador','Recepción'].includes(rol(req)) : ['Administrador','Recepción','Mecánico'].includes(rol(req));
+const STOCK_CRITICO = 'COALESCE(r.stock_actual, 0) <= COALESCE(r.stock_minimo, 0)';
+function consultaAlertas(pregunta, previo) {
+  const t = norm(pregunta);
+  const inventario = /inventario|repuesto|stock|bodega|existencias/.test(t);
+  const alerta = /alerta|critic|agotad|bajo(?:s)? (?:el )?minimo|stock bajo|stock minimo|sin stock|poco stock|requiere.*atencion|urgente|prioridad/.test(t);
+  const continuacion = previo?.area === 'repuestos' && !/vehiculo|patente|seguridad|cotiza|orden|cliente|mecanic/.test(t);
+  if (!(alerta && (inventario || continuacion || /^(?:dime |muestra(?:me)? |solo |y |las |los )*(?:alertas|criticos|agotados)[?.! ]*$/.test(t)))) return null;
+  return {area:'repuestos', operacion:/cuant[oa]s?|cantidad|numero de/.test(t)?'contar':'listar',
+    soloCritico:true, soloAgotado:/agotad|sin stock/.test(t) && !/critic|bajo(?:s)? (?:el )?minimo/.test(t), offset:0};
+}
 const key = req => `${req.usuario?.id_taller}:${req.usuario?.id_usuario}`;
 function remember(req, spec) { const k=key(req); sesiones.delete(k); sesiones.set(k,{spec,updated:Date.now()}); if(sesiones.size>MAX_SESIONES) sesiones.delete(sesiones.keys().next().value); }
 function guess(pregunta, previo) {
@@ -52,6 +62,9 @@ function ajustar(spec, pregunta) {
 }
 let ai=null;
 async function interpret(pregunta, previo) {
+  const alerta = consultaAlertas(pregunta, previo);
+  if (alerta) return alerta;
+  if (previo?.soloCritico && /siguientes|otra pagina|mas resultados/.test(norm(pregunta))) return {...previo,operacion:'listar',offset:(Number(previo.offset)||0)+(Number(previo.limite)||20)};
   const fallback=guess(pregunta,previo);
   const x=norm(pregunta);
   // No delegar superlativos financieros a IA: son operaciones inequívocas.
@@ -88,7 +101,7 @@ function fuente(area) {
     case 'vehiculos': return {from:`vehiculo v JOIN cliente c ON c.id_cliente=v.id_cliente AND c.id_taller=v.id_taller`,select:`v.id_vehiculo,v.patente,v.marca,v.modelo,v.anio,c.nombre_razon_social AS cliente,(SELECT COUNT(*)::int FROM orden_trabajo o WHERE o.id_vehiculo=v.id_vehiculo AND o.id_taller=v.id_taller) AS total_ordenes`,cols:{id:'v.id_vehiculo',patente:'v.patente',marca:'v.marca',modelo:'v.modelo',nombre:'c.nombre_razon_social'},order:'v.id_vehiculo DESC',pk:'v.id_vehiculo'};
     case 'clientes':return {from:`cliente c`,select:`c.id_cliente,c.nombre_razon_social AS nombre,c.tipo_cliente,(SELECT COUNT(*)::int FROM vehiculo v WHERE v.id_cliente=c.id_cliente AND v.id_taller=c.id_taller) AS total_vehiculos`,cols:{id:'c.id_cliente',nombre:'c.nombre_razon_social'},order:'c.id_cliente DESC',pk:'c.id_cliente'};
     case 'mecanicos':return {from:`mecanico m`,select:`m.id_mecanico,m.id_mecanico AS id_personal,m.nombre AS nombre_completo,m.nombre,m.cargo,m.activo,(SELECT COUNT(*)::int FROM ot_mecanico om JOIN orden_trabajo o ON o.id_ot=om.id_ot AND o.id_taller=m.id_taller WHERE om.id_mecanico=m.id_mecanico) AS total_ordenes`,cols:{id:'m.id_mecanico',nombre:'m.nombre'},order:'m.id_mecanico DESC',pk:'m.id_mecanico'};
-    case 'repuestos':return {from:`repuesto r`,select:`r.id_repuesto,r.codigo,r.nombre,r.stock_actual,r.stock_minimo,r.ubicacion,r.categoria,(r.stock_actual<=r.stock_minimo) AS critico`,cols:{id:'r.id_repuesto',nombre:'r.nombre'},order:'r.id_repuesto DESC',pk:'r.id_repuesto'};
+    case 'repuestos':return {from:`repuesto r`,select:`r.id_repuesto,r.codigo,r.nombre,r.stock_actual,r.stock_minimo,r.ubicacion,r.categoria,(${STOCK_CRITICO}) AS critico`,cols:{id:'r.id_repuesto',nombre:'r.nombre'},order:'r.id_repuesto DESC',pk:'r.id_repuesto'};
   }
 }
 function dimSql(area, dim){
@@ -102,7 +115,7 @@ function rankedTitle(area,dim){return ({marca:'marcas',modelo:'modelos',vehiculo
 async function ejecutar(spec, req) {
   const area=spec.area, op=spec.operacion, f=fuente(area), base=area==='cotizaciones'?'c':area==='ordenes'?'o':area==='vehiculos'?'v':area==='clientes'?'c':area==='mecanicos'?'m':'r';
   const params=[Number(req.usuario.id_taller)];
-  const where=`WHERE ${base}.id_taller=$1`+filters(spec,f.cols,params)+(area==='repuestos' && spec.soloCritico?' AND r.stock_actual <= r.stock_minimo':'');
+  const where=`WHERE ${base}.id_taller=$1`+filters(spec,f.cols,params)+(area==='repuestos' && spec.soloCritico?' AND '+STOCK_CRITICO:'')+(area==='repuestos' && spec.soloAgotado?' AND COALESCE(r.stock_actual,0)<=0':'');
   const limit=Math.min(50,Math.max(1,Number(spec.limite)||20));
   const offset=Math.min(10000,Math.max(0,Number(spec.offset)||0));
   const q=(sql,p=params)=>db.query(sql,p);
@@ -113,7 +126,7 @@ async function ejecutar(spec, req) {
   }
   if(op==='contar'){
     const r=await q(`SELECT COUNT(*)::int AS n FROM ${f.from} ${where}`);
-    return {tipo:'conteo',respuesta:`${r.rows[0].n} registros de ${area} encontrados.`,total:r.rows[0].n};
+    return {tipo:'conteo',respuesta:spec.soloCritico?`${r.rows[0].n} repuestos ${spec.soloAgotado?'agotados':'en alerta crítica'}.`:`${r.rows[0].n} registros de ${area} encontrados.`,total:r.rows[0].n};
   }
   if(['sumar','promedio'].includes(op)) {
     if(!f.valor) return {tipo:'aclarar',respuesta:`La tabla ${area} no tiene un monto monetario aplicable a esta consulta.`};
@@ -122,7 +135,7 @@ async function ejecutar(spec, req) {
   }
   const count=await q(`SELECT COUNT(*)::int AS n FROM ${f.from} ${where}`);
   const total=count.rows[0].n;
-  let order=f.order;
+  let order=area==='repuestos' && spec.soloCritico?'COALESCE(r.stock_actual,0) ASC,r.id_repuesto ASC':f.order;
   if(op==='mayor'||op==='menor'){
     if(!f.valor) return {tipo:'aclarar',respuesta:`No hay un monto comparable para ${area}.`};
     order=`${f.valor} ${op==='mayor'?'DESC':'ASC'} NULLS LAST,${f.pk} ASC`;
@@ -146,17 +159,18 @@ async function ejecutar(spec, req) {
   if(op==='detalle' && !data.length) return {...extra,respuesta:'No encontré el registro solicitado.'};
   if(op==='mayor'||op==='menor')return {...extra,respuesta:data.length?`${area==='cotizaciones'?'Cotización':area==='ordenes'?'Orden':'Registro'} ${op==='mayor'?'de mayor':'de menor'} monto: N.º ${data[0].id_cotizacion||data[0].numero_orden}, ${FORMATO(data[0].total??data[0].total_estimado)}.`:'No hay registros que coincidan.' ,[tipo==='personal'?'trabajadores':tipo]:data};
   const verbo=op==='detalle'?'Detalle encontrado':`${total} registros encontrados`;
-  return {...extra,respuesta:`${verbo} en ${area}.`,[tipo==='personal'?'trabajadores':tipo]:data};
+  return {...extra,respuesta:area==='repuestos' && spec.soloCritico?(total?`${total} repuestos ${spec.soloAgotado?'agotados':'en alerta crítica (stock igual o inferior al mínimo)'}.`:'No hay repuestos '+(spec.soloAgotado?'agotados.':'en alerta crítica.') ):`${verbo} en ${area}.`,[tipo==='personal'?'trabajadores':tipo]:data};
 }
 router.post('/limpiar',(req,res)=>{sesiones.delete(key(req));res.json({contexto_limpiado:true});});
-const esAtencion = req => /requiere.*atencion|atencion hoy|urgente|prioridad/.test(norm(req.body?.pregunta));
+const esAtencion = req => !consultaAlertas(req.body?.pregunta, sesiones.get(key(req))?.spec) && /requiere.*atencion|atencion hoy|urgente|prioridad/.test(norm(req.body?.pregunta));
 router.post('/preguntar',(req,res,next)=>esAtencion(req)?next('route'):next(),limiteIA,async(req,res)=>{
   try {
     if(!req.usuario?.id_taller||!req.usuario?.id_usuario) return res.status(401).json({error:'Sesión sin taller o usuario asociado.'});
     const pregunta=String(req.body?.pregunta||'').trim();
     if(pregunta.length<2||pregunta.length>500)return res.status(400).json({error:'Escribe una pregunta de entre 2 y 500 caracteres.'});
     const anterior=sesiones.get(key(req))?.spec;
-    const spec=ajustar(await interpret(pregunta,anterior),pregunta);
+    const alerta=consultaAlertas(pregunta,anterior);
+    const spec=alerta || ajustar(await interpret(pregunta,anterior),pregunta);
     const t=norm(pregunta);
     if(spec.area==='ordenes' && /mecanic.*mas.*orden|mecanic.*mas.*trabaj|quien.*mas.*orden/.test(t)) {spec.operacion='ranking';spec.dimension='mecanico';}
     if(spec.area==='repuestos' && /critico|agotad|stock bajo|stock minimo/.test(t)) spec.soloCritico=true;
@@ -175,3 +189,5 @@ router.post('/preguntar',(req,res,next)=>esAtencion(req)?next('route'):next(),li
   }catch(err){console.error('Error chatbot administrativo:',err);res.status(500).json({error:'No se pudo completar la consulta. Revisa el registro del servidor.'});}
 });
 module.exports=router;
+// Acceso para pruebas sin iniciar el servidor.
+module.exports.pruebas={consultaAlertas,ejecutar,interpret};

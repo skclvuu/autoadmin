@@ -387,6 +387,7 @@ export default function CampanasChile({
               : 'Posible coincidencia'}
 
             {' · VIN no verificado'}
+            {campana.consulta_anterior && ' · Consulta anterior (sin revalidar)'}
 
           </div>
 
@@ -481,7 +482,7 @@ export default function CampanasChile({
             }}
           >
 
-            Reintentar consulta oficial
+            {actual.desde_cache ? 'Consultar nuevamente (respeta caché)' : 'Reintentar consulta oficial'}
 
           </button>
         )
@@ -539,13 +540,22 @@ export default function CampanasChile({
 
             <div>
 
-              Referencias web verificadas:
+              Referencias web:
 
               {' '}
 
               {actual.resultados_web || 0}
 
             </div>
+
+            {actual.diagnostico_busqueda && (
+              <div>
+                Brave: {actual.buscador || 'no disponible'} · resultados recibidos: {actual.diagnostico_busqueda.resultados_brave || 0}
+                {' · '}artículos revisados: {actual.diagnostico_busqueda.candidatos_verificados || 0}
+                {' · '}fallos de lectura: {actual.diagnostico_busqueda.fallos || 0}
+                {' · '}índice SERNAC: {actual.indice || 'no disponible'}
+              </div>
+            )}
 
             {actual.revision && (
               <div>

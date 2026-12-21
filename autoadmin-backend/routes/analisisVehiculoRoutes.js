@@ -33,6 +33,7 @@ async function generarAnalisis(datos) {
     process.env.GEMINI_MODEL ||
     'gemini-2.5-flash';
 
+  const controlador = new AbortController();
   let timer;
 
   try {
@@ -52,15 +53,17 @@ async function generarAnalisis(datos) {
         contents: crearPrompt(datos),
 
         config: {
-          temperature: 0.2
+          temperature: 0.2,
+          abortSignal: controlador.signal
         }
       }),
 
       new Promise((_, reject) => {
         timer = setTimeout(
-          () => reject(
-            new Error('Tiempo agotado')
-          ),
+          () => {
+            controlador.abort();
+            reject(new Error('Tiempo agotado'));
+          },
           15000
         );
       })
@@ -77,6 +80,7 @@ async function generarAnalisis(datos) {
         .test(analisis);
 
     if (!formatoValido) {
+      console.warn('[IA vehículo] Gemini devolvió un formato inesperado.');
       return null;
     }
 
@@ -85,10 +89,9 @@ async function generarAnalisis(datos) {
       modelo
     };
 
-  } catch {
-    console.warn(
-      'Gemini no disponible para el análisis vehicular.'
-    );
+  } catch (error) {
+    const estado = Number(error?.status || error?.code);
+    console.warn('[IA vehículo] Gemini no disponible.', Number.isInteger(estado) && estado>=400 && estado<=599 ? 'HTTP '+estado : 'Error de conexión, tiempo o respuesta');
 
     return null;
 

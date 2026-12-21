@@ -5,13 +5,13 @@ const { consultarCampanas } = require('./campanasChile');
 
 const HOSTS = new Set(['sernac.cl','www.sernac.cl','sernac.gob.cl','www.sernac.gob.cl','sernac.gov.cl','www.sernac.gov.cl']);
 const INDICES = [
-  'https://www.sernac.gob.cl/portal/619/w3-article-22031.html',
-  'https://www.sernac.gov.cl/portal/619/w3-article-22414.html',
+  'https://www.sernac.cl/portal/619/w3-article-22031.html',
+  'https://www.sernac.cl/portal/619/w3-article-22414.html',
   'https://www.sernac.cl/portal/619/w3-article-22115.html',
 ];
 const BRAVE = 'https://api.search.brave.com/res/v1/web/search';
 const MAX_HTML = 5 * 1024 * 1024;
-const MAX_ARTICULOS = 10;
+const MAX_ARTICULOS = 8;
 const TTL = 6 * 3600 * 1000;
 const TTL_ERROR = 5 * 60 * 1000;
 const MAX_CACHE = 300;
@@ -63,6 +63,15 @@ function coincide(texto, valor) {
   const r = new RegExp('(?:^|[^a-z0-9])' + partes.join('[\\s.\\-_/]*') + '(?=$|[^a-z0-9])','i');
   return r.test(normal(texto));
 }
+function coincideModelo(t,v) {
+  const nombre=textoModelo(t);
+  if(coincide(nombre,v.marca+' '+v.modelo)) return true;
+  if(/^\d+$/.test(v.modelo.trim())) {
+    return new RegExp('\\bmodelos?\\s+'+v.modelo.trim()+'(?![a-z0-9])','i').test(nombre);
+  }
+  return coincide(nombre,v.modelo);
+}
+function coincideMarca(t,v) { return coincide(t,v.marca) || coincide(t,v.marca+' '+v.modelo); }
 function alerta(t) { return /alerta(?:s)?\s+(?:de\s+)?seguridad/i.test(normal(t)); }
 function vehicular(t) { return /\b(?:vehiculos?|automoviles?|camionetas?|autos?|camiones?|motocicletas?)\b/.test(normal(t)); }
 function textoModelo(t) { return normal(t).split(/\b(?:anos?|periodo(?: de)?|comercializ[a-z]*|fabricad[a-z]*|vendid[a-z]*)\s+(?:(?:en|entre|desde|durante|de|el|los)\s+)*[^a-z]*/)[0]; }
@@ -99,7 +108,9 @@ function fechaPublicacion(h, titulo) {
   return null;
 }
 function periodoTitulo(t) {
-  const m = /\b(?:anos?|periodo)\s*(?:de\s*)?(19\d{2}|20\d{2})(?:\s*(?:[-–—]|a|y)\s*(19\d{2}|20\d{2}))?\b/.exec(normal(t));
+  const titulo=normal(t).replace(/\s*[-–]\s*sernac.*$/i,'').replace(/[\s.,:;)]+$/g,'');
+  const m = /\b(?:anos?|periodo)\s*(?:de\s*)?(19\d{2}|20\d{2})(?:\s*(?:[-–—]|a|y)\s*(19\d{2}|20\d{2}))?\b/.exec(titulo) ||
+    /(?:^|[\s,(])(19\d{2}|20\d{2})\s*(?:[-–—]|\ba\b|\by\b)\s*(19\d{2}|20\d{2})$/.exec(titulo);
   if (!m) return null;
   const desde = Number(m[1]), hasta = Number(m[2] || m[1]);
   return hasta >= desde ? {desde,hasta} : null;
@@ -110,17 +121,17 @@ function verificarArticulo(html, url, v) {
   if (!id || !oficial(url)) return null;
   const h = sinInstrucciones(html);
   const encabezados=[...h.matchAll(/<h[12]\b[^>]*>([\s\S]*?)<\/h[12]\s*>/gi)].map(m=>plano(m[1]));
-  const titulo = (encabezados.find(t=>alerta(t)&&coincide(t,v.marca)) ||
+  const titulo = (encabezados.find(t=>alerta(t)&&coincideMarca(t,v)) ||
     plano(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(h)?.[1] || '')).replace(/\s*[-–]\s*SERNAC.*$/i,'');
-  if (!alerta(titulo) || !coincide(titulo,v.marca)) return null;
+  if (!alerta(titulo) || !coincideMarca(titulo,v)) return null;
   const parrafos = [...h.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p\s*>/gi)].map(m=>plano(m[1])).filter(t=>t.length>30);
-  const intro = parrafos.find(t=>coincide(t,v.marca) && coincide(textoModelo(t),v.modelo) &&
+  const intro = parrafos.find(t=>coincideMarca(t,v) && coincideModelo(t,v) &&
     /\bsernac\b/i.test(t) && /\b(?:chile|chileno|chilena)\b/i.test(t) && vehicular(t));
   // La marca/modelo debe aparecer en una publicación oficial, no solo en
   // un resultado del buscador. Si el texto no permite comprobarlo, se omite.
-  const modeloTitulo = coincide(textoModelo(titulo),v.modelo);
+  const modeloTitulo = coincideModelo(titulo,v);
   if (!modeloTitulo && !intro) return null;
-  const contexto = intro || parrafos.find(t=>/\bsernac\b/i.test(t) && /\bchile\b/i.test(t) && coincide(t,v.marca) && vehicular(t));
+  const contexto = intro || parrafos.find(t=>/\bsernac\b/i.test(t) && /\bchile\b/i.test(t) && coincideMarca(t,v) && vehicular(t));
   if (!contexto) return null;
   const periodo = periodoTitulo(titulo);
   if (periodo && (v.anio < periodo.desde || v.anio > periodo.hasta)) return null;
@@ -157,7 +168,7 @@ async function leerLimitado(res, limite) {
   } finally { await reader.cancel().catch(()=>{}); }
 }
 async function pagina(url, fetcher=fetch, signal=AbortSignal.timeout(6500)) {
-  signal = AbortSignal.any([signal, AbortSignal.timeout(5500)]);
+  signal = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
   let destino = oficial(url);
   if (!destino) throw Error('URL no oficial');
   for (let n=0;n<3;n++) {
@@ -180,13 +191,14 @@ async function buscarBrave(v, fetcher, key, signal) {
   if (!key) return {estado:'no_configurada', enlaces:[]};
   try {
     const u = new URL(BRAVE);
-    u.searchParams.set('q','site:sernac.cl "alerta de seguridad" "'+v.marca+'" "'+v.modelo+'"');
-    u.searchParams.set('count','12');
+    u.searchParams.set('q','site:sernac.cl '+v.marca+' '+v.modelo+' '+v.anio+' alerta seguridad');
+    u.searchParams.set('count','15');
     u.searchParams.set('search_lang','es');
-    const r = await fetcher(u.href,{signal:AbortSignal.any([signal,AbortSignal.timeout(5500)]),redirect:'error',headers:{Accept:'application/json','X-Subscription-Token':key}});
+    const r = await fetcher(u.href,{signal:AbortSignal.any([signal,AbortSignal.timeout(8000)]),redirect:'error',headers:{Accept:'application/json','X-Subscription-Token':key}});
     const json = JSON.parse(await leerLimitado(r,1024*1024));
-    if (!Array.isArray(json.web?.results)) return {estado:'sin_resultados',enlaces:[]};
-    return {estado:'consultada', enlaces:json.web.results.map(x=>({url:oficial(x.url),titulo:String(x.title || '')})).filter(x=>x.url && idArticulo(x.url))};
+    const resultados=Array.isArray(json.web?.results)?json.web.results:[];
+    return {estado:resultados.length?'consultada':'sin_resultados', cantidad:resultados.length,
+      enlaces:resultados.map(x=>({url:oficial(x.url),titulo:String(x.title || '')})).filter(x=>x.url && idArticulo(x.url))};
   } catch { return {estado:'no_disponible',enlaces:[]}; }
 }
 
@@ -232,40 +244,54 @@ async function buscarCampanasEnLinea(vehiculo, opts={}) {
   // Protege la aplicación y el sitio externo frente a búsquedas simultáneas.
   if (usarCache && pendientes.size>=4) return {...base,estado_busqueda:'no_disponible',resultados_web:0};
   const tarea = (async()=>{
-    const signal=AbortSignal.timeout(16000);
-    const [idx,brave] = await Promise.all([
-      indice(fetcher,signal,usarCache),
-      buscarBrave(v,fetcher,key,signal)
-    ]);
+    const signal=AbortSignal.timeout(24000);
+    // El índice tiene un presupuesto propio: no debe agotar el tiempo disponible
+    // para verificar artículos. Brave tampoco depende del resultado del índice.
+    const idxPromise=indice(fetcher,AbortSignal.any([signal,AbortSignal.timeout(6000)]),usarCache || opts.cacheIndice===true);
+    const brave=await buscarBrave(v,fetcher,key,signal);
     const localIds=new Set(local.campanas.map(x=>idArticulo(x.url)));
-    const candidatos=new Map();
-    const incluir = x=>{
-      const id=idArticulo(x.url);
-      if(id && !localIds.has(id) && !candidatos.has(id)) candidatos.set(id,x.url);
-    };
-    // Priorizar coincidencias de modelo en el índice, luego resultados
-    // del buscador, luego títulos de varios modelos de la misma marca.
-    const porMarca=idx.enlaces.filter(x=>coincide(x.titulo,v.marca));
-    porMarca.filter(x=>coincide(textoModelo(x.titulo),v.modelo)).filter(x=>{const p=periodoTitulo(x.titulo);return !p || (v.anio>=p.desde && v.anio<=p.hasta);}).forEach(incluir);
-    brave.enlaces.forEach(incluir);
-    porMarca.filter(x=>esVarios(x.titulo) || /\bmodelos\b/.test(normal(x.titulo))).forEach(incluir);
-    const urls=[...candidatos.values()].slice(0,MAX_ARTICULOS);
+    const vistos=new Set(localIds);
     const documentos=[];
-    // Hasta tres lecturas a la vez; presupuesto global de 16 segundos.
-    let fallos=0;
-    for(let i=0;i<urls.length && !signal.aborted;i+=3) {
-      const lote=await Promise.allSettled(urls.slice(i,i+3).map(async u=>{
-        const p=await pagina(u,fetcher,signal);
-        return verificarArticulo(p.html,p.url,v);
-      }));
-      for(const r of lote) if(r.status==='fulfilled') {if(r.value) documentos.push(r.value);} else fallos++;
+    let fallos=0, descartados=0, candidatos=0, omitidos=0;
+    function seleccionar(enlaces){
+      return enlaces.filter(x=>{
+        if (!idArticulo(x.url) || !alerta(x.titulo) || !coincideMarca(x.titulo,v)) return false;
+        if (!coincideModelo(x.titulo,v) && !esVarios(x.titulo) && !/\bmodelos\b/.test(normal(x.titulo))) return false;
+        const p=periodoTitulo(x.titulo);
+        return !p || (v.anio>=p.desde && v.anio<=p.hasta);
+      }).sort((a,b)=> Number(coincideModelo(b.titulo,v))-Number(coincideModelo(a.titulo,v)));
     }
+    async function verificar(enlaces, maximo, final=false){
+      const urls=[];
+      for(const x of seleccionar(enlaces)){
+        const id=idArticulo(x.url);
+        if(vistos.has(id)) continue;
+        if(urls.length>=maximo || candidatos>=MAX_ARTICULOS){if(final) omitidos++;continue;}
+        vistos.add(id); urls.push(x.url); candidatos++;
+      }
+      for(let i=0;i<urls.length;i+=4){
+        if(signal.aborted){fallos+=urls.length-i;break;}
+        const lote=await Promise.allSettled(urls.slice(i,i+4).map(async u=>{
+          const p=await pagina(u,fetcher,signal);
+          return verificarArticulo(p.html,p.url,v);
+        }));
+        for(const r of lote) {
+          if(r.status==='rejected') fallos++;
+          else if(r.value) documentos.push(r.value);
+          else descartados++;
+        }
+      }
+    }
+    await verificar(brave.enlaces, 4);
+    const idx=await idxPromise;
+    await verificar([...brave.enlaces,...idx.enlaces], MAX_ARTICULOS-candidatos,true);
     const unicos=[...new Map(documentos.filter(x=>!localIds.has(idArticulo(x.url))).map(x=>[idArticulo(x.url),x])).values()];
     const campanas=[...unicos,...local.campanas.map(x=>({...x,origen:'catalogo_local'}))];
     const estado_busqueda=(idx.estado==='consultado'||brave.estado==='consultada'||brave.estado==='sin_resultados') ?
-      (fallos||signal.aborted ? 'parcial':'consultada') : 'no_disponible';
+      (fallos||omitidos||signal.aborted||idx.estado!=='consultado'||(key && brave.estado==='no_disponible') ? 'parcial':'consultada') : 'no_disponible';
     const valor={...base,campanas,estado:campanas.length?'coincidencias_posibles':base.estado==='no_disponible'?'no_disponible':'sin_coincidencias',
       estado_busqueda, indice:idx.estado,buscador:brave.estado,resultados_web:unicos.length,
+      diagnostico_busqueda:{resultados_brave:brave.cantidad||0,candidatos_verificados:candidatos-fallos,descartados,fallos,omitidos},
       fecha_consulta:new Date().toISOString(),desde_cache:false};
     if(usarCache){
       if(cache.size>=MAX_CACHE) cache.delete(cache.keys().next().value);
@@ -277,4 +303,4 @@ async function buscarCampanasEnLinea(vehiculo, opts={}) {
   try {return await tarea;} finally {if(usarCache) pendientes.delete(k);}
 }
 
-module.exports={buscarCampanasEnLinea,verificarArticulo,extraerEnlaces,oficial,coincide,datosValidos,pagina};
+module.exports={buscarCampanasEnLinea,verificarArticulo,extraerEnlaces,oficial,coincide,datosValidos,pagina,periodoTitulo};

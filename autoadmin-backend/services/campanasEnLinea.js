@@ -35,7 +35,7 @@ const normalizar = valor =>
 
 function claveDe(v, tieneBrave) {
   return JSON.stringify([
-    1,
+    2,
     normalizar(v.marca),
     normalizar(v.modelo),
     v.anio,
@@ -300,6 +300,7 @@ async function buscarCampanasEnLinea(
   const tarea = (async () => {
 
     let cacheDisponible = true;
+    let anterior = null;
 
     // ======================================
     // BUSCAR RESULTADO ALMACENADO
@@ -308,18 +309,18 @@ async function buscarCampanasEnLinea(
     try {
       const guardado = await db.query(
         `
-        SELECT resultado
+        SELECT resultado, vence_en > now() AS vigente
 
         FROM public.cache_campanas_chile
 
         WHERE clave = $1
 
-          AND vence_en > now()
         `,
         [clave]
       );
 
-      if (guardado.rows.length) {
+      if (guardado.rows.length) anterior = depurarResultado(guardado.rows[0].resultado, v.anio);
+      if (guardado.rows[0]?.vigente) {
 
         // Aplicar el nuevo filtro incluso
         // sobre respuestas almacenadas antes
@@ -499,7 +500,8 @@ async function buscarCampanasEnLinea(
         {
           braveKey: key,
 
-          fetcher: fetchControlado
+          fetcher: fetchControlado,
+          cacheIndice: true
         }
       );
 
@@ -512,6 +514,7 @@ async function buscarCampanasEnLinea(
       v.anio
     );
 
+    console.info('[Campañas] Diagnóstico:', resultado.diagnostico_busqueda || {}, 'Brave:', resultado.buscador, 'Índice:', resultado.indice);
     console.info(
       `[Campañas] ${resultado.campanas?.length || 0} referencias encontradas. ${filtrado.campanas.length} conservadas después del filtro.`
     );
@@ -550,7 +553,7 @@ async function buscarCampanasEnLinea(
     // PREPARAR RESULTADO
     // ======================================
 
-    const valor = {
+    let valor = {
       ...filtrado,
 
       desde_cache: false,
@@ -569,28 +572,27 @@ async function buscarCampanasEnLinea(
     // VIGENCIA DE CACHÉ
     // ======================================
 
-    const ttl =
+    // No gastar una consulta cada cinco minutos cuando Brave funciona pero
+    // el índice público es parcial. Los fallos de lectura sí permiten reintento.
+    const d = resultado.diagnostico_busqueda || {};
+    const braveCompletado = ['consultada','sin_resultados'].includes(resultado.buscador);
+    const ttl = (resultado.estado_busqueda === 'consultada' || (braveCompletado && !d.fallos))
+      && !['control_no_disponible','proveedor_no_disponible'].includes(estadoControl)
+      ? TTL_OK : estadoControl === 'limite_mensual' ? 3600 : TTL_ERROR;
 
-      resultado.estado_busqueda ===
-        'consultada' &&
-
-      estadoControl !==
-        'control_no_disponible' &&
-
-      estadoControl !==
-        'proveedor_no_disponible' &&
-
-      (
-        resultado.buscador !==
-          'no_disponible' ||
-
-        estadoControl ===
-          'limite_mensual'
-      )
-
-        ? TTL_OK
-
-        : TTL_ERROR;
+    // Conservar referencias anteriormente verificadas si las fuentes fallan.
+    // No presentar información histórica como si se hubiera verificado hoy.
+    if (resultado.estado_busqueda !== 'consultada' && anterior?.campanas?.some(c=>c.origen==='web_oficial')) {
+      const previas = anterior.campanas.filter(c=>c.origen==='web_oficial' &&
+        !valor.campanas.some(n=>n.url===c.url));
+      if(previas.length) {
+        valor = depurarResultado({...valor,
+          campanas:[...valor.campanas,...previas.map(c=>({...c,consulta_anterior:true,
+            alcance: c.consulta_anterior ? c.alcance : 'Referencia recuperada de una consulta anterior; no se pudo volver a comprobar. '+c.alcance}))],
+          limitacion:valor.limitacion+' Algunas referencias proceden de una consulta anterior y no se revalidaron.'
+        },v.anio);
+      }
+    }
 
     // ======================================
     // ALMACENAR RESULTADOS FILTRADOS
