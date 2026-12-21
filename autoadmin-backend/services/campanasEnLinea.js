@@ -2,20 +2,24 @@ const db = require('../db');
 
 const base = require('./campanasEnLineaBase');
 
+const {
+  consultarSernac
+} = require('./sernacTransporte');
+
 // ==========================================
 // CONFIGURACIÓN
 // ==========================================
 
 const LIMITE = 950;
-
 const AVISO = 800;
 
 const TTL_OK = 86400;
-
 const TTL_ERROR = 300;
+const TTL_PARCIAL = 3600;
+
+const VERSION_CACHE = 4;
 
 const PENDIENTES_MAX = 4;
-
 const pendientes = new Map();
 
 // ==========================================
@@ -33,9 +37,13 @@ const normalizar = valor =>
 // IDENTIFICADOR DE CACHÉ
 // ==========================================
 
-function claveDe(v, tieneBrave) {
+function claveDe(
+  v,
+  tieneBrave,
+  version = VERSION_CACHE
+) {
   return JSON.stringify([
-    2,
+    version,
     normalizar(v.marca),
     normalizar(v.modelo),
     v.anio,
@@ -44,16 +52,21 @@ function claveDe(v, tieneBrave) {
 }
 
 // ==========================================
-// DETECTAR PERIODO DE LA CAMPAÑA
+// IDENTIFICADOR DE PUBLICACIÓN
+// ==========================================
+
+function idArticulo(url) {
+  return /\/w3-article-(\d+)\.html$/
+    .exec(url || '')?.[1] || null;
+}
+
+// ==========================================
+// DETECTAR PERIODO
 // ==========================================
 
 function periodoCampana(campana) {
   const desde = Number(campana.desde);
-
   const hasta = Number(campana.hasta);
-
-  // Utilizar los años previamente identificados
-  // por el catálogo o el servicio base.
 
   if (
     Number.isInteger(desde) &&
@@ -68,14 +81,6 @@ function periodoCampana(campana) {
     };
   }
 
-  // Detectar rangos al final del título,
-  // incluso cuando no contienen "años".
-  //
-  // Ejemplos:
-  // Toyota Corolla 2001-2003
-  // Nissan Versa 2019 - 2022
-  // Mazda BT-50, años 2020-2023
-
   const titulo = String(campana.titulo || '')
     .replace(/[\s.,:;]+$/g, '');
 
@@ -88,7 +93,6 @@ function periodoCampana(campana) {
   }
 
   const inicio = Number(coincidencia[1]);
-
   const termino = Number(coincidencia[2]);
 
   if (termino < inicio) {
@@ -102,7 +106,7 @@ function periodoCampana(campana) {
 }
 
 // ==========================================
-// FILTRAR Y ORDENAR CAMPAÑAS
+// FILTRAR RESULTADOS
 // ==========================================
 
 function depurarResultado(resultado, anio) {
@@ -110,20 +114,35 @@ function depurarResultado(resultado, anio) {
     ? resultado.campanas
     : [];
 
+  // No reincorporar artículos descartados
+  // durante la verificación actual.
+
+  const rechazados = new Set(
+    (
+      Array.isArray(resultado.articulos_descartados)
+
+        ? resultado.articulos_descartados
+
+        : []
+    )
+      .filter(Boolean)
+      .map(String)
+  );
+
   const campanas = registros
 
     .filter(campana => {
-      const periodo = periodoCampana(campana);
+      const id = idArticulo(campana.url);
 
-      // Si la publicación no permite comprobar
-      // el periodo, conservarla como referencia.
+      if (id && rechazados.has(id)) {
+        return false;
+      }
+
+      const periodo = periodoCampana(campana);
 
       if (!periodo) {
         return true;
       }
-
-      // Excluir los rangos incompatibles
-      // con el año registrado del vehículo.
 
       return (
         anio >= periodo.desde &&
@@ -132,51 +151,117 @@ function depurarResultado(resultado, anio) {
     })
 
     .sort((a, b) => {
-      // Mostrar primero las posibles coincidencias
-      // más específicas, antes que las referencias
-      // que requieren comprobaciones adicionales.
-
       const prioridad = campana =>
         campana.estado === 'posible_coincidencia'
           ? 0
           : 1;
 
       return (
-
         prioridad(a) - prioridad(b) ||
 
-        String(b.fecha || '')
-          .localeCompare(
-            String(a.fecha || '')
-          )
-
+        String(b.fecha || '').localeCompare(
+          String(a.fecha || '')
+        )
       );
     });
+
+  const documentadas = new Set(
+    campanas
+      .map(c => idArticulo(c.url))
+      .filter(Boolean)
+  );
+
+  const vistos = new Set();
+
+  // ========================================
+  // REFERENCIAS PENDIENTES
+  // ========================================
+
+  const referencias_pendientes = (
+    Array.isArray(resultado.referencias_pendientes)
+
+      ? resultado.referencias_pendientes
+
+      : []
+  )
+
+    .filter(r => {
+      const id = idArticulo(r.url);
+
+      const periodo = periodoCampana(r);
+
+      if (
+        r.origen !== 'indice_brave' ||
+        r.estado !== 'pendiente_verificacion' ||
+        !base.oficial(r.url) ||
+        !id ||
+        !periodo ||
+        anio < periodo.desde ||
+        anio > periodo.hasta ||
+        documentadas.has(id) ||
+        rechazados.has(id) ||
+        vistos.has(id)
+      ) {
+        return false;
+      }
+
+      vistos.add(id);
+
+      return true;
+    })
+
+    .map(r => ({
+      ...r,
+
+      fecha: null,
+
+      defecto: null,
+
+      vin_verificado: false
+    }));
+
+  // ========================================
+  // ESTADO FINAL
+  // ========================================
+
+  let estado = resultado.estado;
+
+  if (campanas.length) {
+    estado = 'coincidencias_posibles';
+
+  } else if (referencias_pendientes.length) {
+    estado = 'referencias_pendientes';
+
+  } else if (
+    resultado.estado_busqueda === 'parcial' ||
+    resultado.estado_busqueda === 'no_disponible'
+  ) {
+    estado = 'no_disponible';
+
+  } else if (
+    resultado.estado === 'coincidencias_posibles' ||
+    resultado.estado === 'referencias_pendientes'
+  ) {
+    estado = 'sin_coincidencias';
+  }
 
   return {
     ...resultado,
 
     campanas,
 
-    resultados_web:
-      campanas.filter(
-        campana => campana.origen === 'web_oficial'
-      ).length,
+    referencias_pendientes,
 
-    estado: campanas.length
+    resultados_web: campanas.filter(
+      campana => campana.origen === 'web_oficial'
+    ).length,
 
-      ? 'coincidencias_posibles'
-
-      : resultado.estado === 'coincidencias_posibles'
-
-        ? 'sin_coincidencias'
-
-        : resultado.estado
+    estado
   };
 }
 
 // ==========================================
-// RESERVAR CONSULTA MENSUAL
+// RESERVAR CONSULTA MENSUAL DE BRAVE
 // ==========================================
 
 async function reservarConsulta() {
@@ -212,7 +297,9 @@ async function reservarConsulta() {
   );
 
   return resultado.rows.length
+
     ? Number(resultado.rows[0].consultas)
+
     : null;
 }
 
@@ -236,7 +323,9 @@ async function buscarCampanasEnLinea(
     const v = base.datosValidos(vehiculo);
 
     return v
+
       ? depurarResultado(respuesta, v.anio)
+
       : respuesta;
   }
 
@@ -265,7 +354,7 @@ async function buscarCampanasEnLinea(
   );
 
   // ========================================
-  // EVITAR CONSULTAS SIMULTÁNEAS REPETIDAS
+  // EVITAR CONSULTAS SIMULTÁNEAS
   // ========================================
 
   if (pendientes.has(clave)) {
@@ -287,59 +376,104 @@ async function buscarCampanasEnLinea(
         resultados_web: 0,
 
         limitacion:
-          'Consulta temporalmente ocupada. Se mantiene el catálogo local. Verifique variante y VIN con el fabricante.'
+          'Consulta temporalmente ocupada. Se conserva el catálogo local. Verifique variante y VIN con el fabricante.'
       },
       v.anio
     );
   }
 
-  // ========================================
-  // INICIAR CONSULTA CONTROLADA
-  // ========================================
-
   const tarea = (async () => {
 
     let cacheDisponible = true;
+
     let anterior = null;
 
+    let existeVersionActual = false;
+
     // ======================================
-    // BUSCAR RESULTADO ALMACENADO
+    // CACHÉ ACTUAL
     // ======================================
 
     try {
       const guardado = await db.query(
         `
-        SELECT resultado, vence_en > now() AS vigente
+        SELECT
+          resultado,
+          vence_en > now() AS vigente
 
         FROM public.cache_campanas_chile
 
         WHERE clave = $1
-
         `,
         [clave]
       );
 
-      if (guardado.rows.length) anterior = depurarResultado(guardado.rows[0].resultado, v.anio);
-      if (guardado.rows[0]?.vigente) {
+      if (guardado.rows.length) {
+        existeVersionActual = true;
 
-        // Aplicar el nuevo filtro incluso
-        // sobre respuestas almacenadas antes
-        // de esta actualización.
-
-        const filtrado = depurarResultado(
+        anterior = depurarResultado(
           guardado.rows[0].resultado,
           v.anio
         );
+      }
 
+      if (guardado.rows[0]?.vigente) {
         console.info(
-          '[Campañas] Resultado recuperado y filtrado desde la caché. Brave no fue consultado.'
+          '[Campañas] Caché v4 reutilizada. Brave no fue consultado.'
         );
 
         return {
-          ...filtrado,
+          ...anterior,
 
           desde_cache: true
         };
+      }
+
+      // ====================================
+      // RECUPERAR VERSIONES ANTERIORES
+      // ====================================
+
+      // Las versiones 2 y 3 solamente se
+      // consultan durante la primera búsqueda v4.
+      //
+      // Esto evita recuperar información antigua
+      // que una consulta v4 ya haya descartado.
+
+      if (!existeVersionActual) {
+        for (const version of [3, 2]) {
+          if (
+            anterior?.campanas?.some(
+              c => c.origen === 'web_oficial'
+            )
+          ) {
+            break;
+          }
+
+          const legado = await db.query(
+            `
+            SELECT resultado
+
+            FROM public.cache_campanas_chile
+
+            WHERE clave = $1
+            `,
+            [
+              claveDe(
+                v,
+                Boolean(key),
+                version
+              )
+            ]
+          );
+
+          if (legado.rows.length) {
+            anterior = depurarResultado(
+              legado.rows[0].resultado,
+
+              v.anio
+            );
+          }
+        }
       }
 
     } catch {
@@ -351,7 +485,7 @@ async function buscarCampanasEnLinea(
     }
 
     // ======================================
-    // ESTADO DEL CONTROL
+    // CONTROL DE BRAVE
     // ======================================
 
     let estadoControl = key
@@ -363,7 +497,7 @@ async function buscarCampanasEnLinea(
     let consultas = null;
 
     // ======================================
-    // CONTROLAR SOLICITUDES HTTP
+    // TRANSPORTE HTTP
     // ======================================
 
     const fetchControlado = async (
@@ -372,23 +506,34 @@ async function buscarCampanasEnLinea(
     ) => {
       const destino = new URL(url);
 
-      // Permitir consultas oficiales realizadas
-      // por el servicio base sin consumir Brave.
+      // ====================================
+      // ACCESO A SERNAC MEDIANTE CLOUDFLARE
+      // ====================================
 
       if (
         destino.origin !==
         'https://api.search.brave.com'
       ) {
-        return fetch(url, opciones);
+        const oficial = base.oficial(url);
+
+        if (!oficial) {
+          throw new Error(
+            'Fuente externa no permitida'
+          );
+        }
+
+        return consultarSernac(
+          oficial,
+          opciones
+        );
       }
 
-      // Bloquear consumo si no es posible
-      // consultar el almacenamiento.
+      // ====================================
+      // CONTROL DE PRESUPUESTO DE BRAVE
+      // ====================================
 
       if (!cacheDisponible) {
-
-        estadoControl =
-          'control_no_disponible';
+        estadoControl = 'control_no_disponible';
 
         return new Response(null, {
           status: 503
@@ -401,17 +546,11 @@ async function buscarCampanasEnLinea(
         );
       }
 
-      // ====================================
-      // RESERVAR SOLICITUD MENSUAL
-      // ====================================
-
       try {
         consultas = await reservarConsulta();
 
       } catch {
-
-        estadoControl =
-          'control_no_disponible';
+        estadoControl = 'control_no_disponible';
 
         console.warn(
           '[Brave] Contador no disponible. Solicitud bloqueada.'
@@ -422,17 +561,11 @@ async function buscarCampanasEnLinea(
         });
       }
 
-      // ====================================
-      // BLOQUEAR AL ALCANZAR EL LÍMITE
-      // ====================================
-
       if (consultas === null) {
-
-        estadoControl =
-          'limite_mensual';
+        estadoControl = 'limite_mensual';
 
         console.info(
-          '[Brave] Límite mensual alcanzado. Se utilizan fuentes alternativas.'
+          '[Brave] Límite mensual alcanzado.'
         );
 
         return new Response(null, {
@@ -440,58 +573,49 @@ async function buscarCampanasEnLinea(
         });
       }
 
-      // ====================================
-      // INFORMAR CONSUMO
-      // ====================================
-
       console.info(
         `[Brave] Solicitud mensual ${consultas}/${LIMITE}`
       );
 
       if (consultas === AVISO) {
         console.warn(
-          '[Brave] Aviso: se alcanzaron las 800 solicitudes mensuales.'
+          '[Brave] Aviso: 800 solicitudes alcanzadas.'
         );
       }
 
       if (consultas === LIMITE) {
         console.warn(
-          '[Brave] Se alcanzó el límite de 950 solicitudes.'
+          '[Brave] Límite de 950 solicitudes alcanzado.'
         );
       }
 
       // ====================================
-      // EJECUTAR BÚSQUEDA
+      // CONSULTA REAL DE BRAVE
       // ====================================
 
       try {
-
         const respuesta = await fetch(
           url,
           opciones
         );
 
         if (!respuesta.ok) {
-
           estadoControl =
             'proveedor_no_disponible';
-
         }
 
         return respuesta;
 
       } catch (error) {
-
         estadoControl =
           'proveedor_no_disponible';
 
         throw error;
-
       }
     };
 
     // ======================================
-    // CONSULTAR FUENTES OFICIALES
+    // BÚSQUEDA Y VERIFICACIÓN
     // ======================================
 
     const resultado =
@@ -501,39 +625,46 @@ async function buscarCampanasEnLinea(
           braveKey: key,
 
           fetcher: fetchControlado,
+
           cacheIndice: true
         }
       );
-
-    // ======================================
-    // FILTRAR SEGÚN AÑO DEL VEHÍCULO
-    // ======================================
 
     const filtrado = depurarResultado(
       resultado,
       v.anio
     );
 
-    console.info('[Campañas] Diagnóstico:', resultado.diagnostico_busqueda || {}, 'Brave:', resultado.buscador, 'Índice:', resultado.indice);
+    console.info(
+      '[Campañas] Diagnóstico:',
+
+      resultado.diagnostico_busqueda || {},
+
+      'Brave:',
+
+      resultado.buscador,
+
+      'Índice:',
+
+      resultado.indice
+    );
+
     console.info(
       `[Campañas] ${resultado.campanas?.length || 0} referencias encontradas. ${filtrado.campanas.length} conservadas después del filtro.`
     );
 
     // ======================================
-    // MENSAJES DE CONTINUIDAD
+    // AVISOS
     // ======================================
 
     const avisos = {
       limite_mensual:
-
         'Límite mensual interno de Brave alcanzado. Se utilizaron las fuentes alternativas disponibles.',
 
       control_no_disponible:
-
         'La búsqueda ampliada fue desactivada porque no fue posible comprobar el presupuesto de solicitudes.',
 
       proveedor_no_disponible:
-
         'Brave no respondió correctamente. Se mantienen las fuentes alternativas disponibles.'
     };
 
@@ -548,10 +679,6 @@ async function buscarCampanasEnLinea(
 
           : ''
       );
-
-    // ======================================
-    // PREPARAR RESULTADO
-    // ======================================
 
     let valor = {
       ...filtrado,
@@ -569,38 +696,125 @@ async function buscarCampanasEnLinea(
     };
 
     // ======================================
-    // VIGENCIA DE CACHÉ
+    // TIEMPOS DE CACHÉ
     // ======================================
 
-    // No gastar una consulta cada cinco minutos cuando Brave funciona pero
-    // el índice público es parcial. Los fallos de lectura sí permiten reintento.
-    const d = resultado.diagnostico_busqueda || {};
-    const braveCompletado = ['consultada','sin_resultados'].includes(resultado.buscador);
-    const ttl = (resultado.estado_busqueda === 'consultada' || (braveCompletado && !d.fallos))
-      && !['control_no_disponible','proveedor_no_disponible'].includes(estadoControl)
-      ? TTL_OK : estadoControl === 'limite_mensual' ? 3600 : TTL_ERROR;
+    const braveCompletado = [
+      'consultada',
+      'sin_resultados'
+    ].includes(resultado.buscador);
 
-    // Conservar referencias anteriormente verificadas si las fuentes fallan.
-    // No presentar información histórica como si se hubiera verificado hoy.
-    if (resultado.estado_busqueda !== 'consultada' && anterior?.campanas?.some(c=>c.origen==='web_oficial')) {
-      const previas = anterior.campanas.filter(c=>c.origen==='web_oficial' &&
-        !valor.campanas.some(n=>n.url===c.url));
-      if(previas.length) {
-        valor = depurarResultado({...valor,
-          campanas:[...valor.campanas,...previas.map(c=>({...c,consulta_anterior:true,
-            alcance: c.consulta_anterior ? c.alcance : 'Referencia recuperada de una consulta anterior; no se pudo volver a comprobar. '+c.alcance}))],
-          limitacion:valor.limitacion+' Algunas referencias proceden de una consulta anterior y no se revalidaron.'
-        },v.anio);
+    const ttl =
+      estadoControl === 'limite_mensual'
+
+        ? TTL_PARCIAL
+
+        : [
+          'control_no_disponible',
+          'proveedor_no_disponible'
+        ].includes(estadoControl)
+
+          ? TTL_ERROR
+
+          : resultado.estado_busqueda === 'consultada'
+
+            ? TTL_OK
+
+            : braveCompletado
+
+              ? TTL_PARCIAL
+
+              : TTL_ERROR;
+
+    // ======================================
+    // RECUPERACIÓN SEGURA DE RESPALDOS
+    // ======================================
+
+    const rechazados = new Set(
+      (
+        Array.isArray(resultado.articulos_descartados)
+
+          ? resultado.articulos_descartados
+
+          : []
+      )
+        .filter(Boolean)
+        .map(String)
+    );
+
+    if (
+      resultado.estado_busqueda !== 'consultada' &&
+
+      anterior?.campanas?.some(
+        c => c.origen === 'web_oficial'
+      )
+    ) {
+      const previas = anterior.campanas.filter(
+        c => {
+          if (c.origen !== 'web_oficial') {
+            return false;
+          }
+
+          const id = idArticulo(c.url);
+
+          // Nunca recuperar una campaña que
+          // acaba de ser descartada.
+
+          if (id && rechazados.has(id)) {
+            return false;
+          }
+
+          // Evitar duplicados.
+
+          return !valor.campanas.some(n =>
+            n.url === c.url ||
+
+            (
+              id &&
+              idArticulo(n.url) === id
+            )
+          );
+        }
+      );
+
+      if (previas.length) {
+        valor = depurarResultado(
+          {
+            ...valor,
+
+            campanas: [
+              ...valor.campanas,
+
+              ...previas.map(c => ({
+                ...c,
+
+                consulta_anterior: true,
+
+                alcance: c.consulta_anterior
+
+                  ? c.alcance
+
+                  : 'Referencia recuperada de una consulta anterior; no se pudo volver a comprobar. ' +
+                    c.alcance
+              }))
+            ],
+
+            limitacion:
+              valor.limitacion +
+              ' Algunas referencias proceden de una consulta anterior y no se revalidaron.'
+          },
+
+          v.anio
+        );
       }
     }
 
     // ======================================
-    // ALMACENAR RESULTADOS FILTRADOS
+    // ALMACENAR RESULTADO V4
     // ======================================
 
     if (cacheDisponible) {
       try {
-
         await db.query(
           `
           INSERT INTO public.cache_campanas_chile (
@@ -625,21 +839,21 @@ async function buscarCampanasEnLinea(
           `,
           [
             clave,
+
             JSON.stringify(valor),
+
             ttl
           ]
         );
 
         console.info(
-          '[Campañas] Resultado filtrado guardado en caché persistente.'
+          '[Campañas] Resultado v4 guardado en caché persistente.'
         );
 
       } catch {
-
         console.warn(
-          '[Campañas] No se pudo guardar el resultado en la caché.'
+          '[Campañas] No se pudo almacenar la consulta.'
         );
-
       }
     }
 
@@ -650,26 +864,21 @@ async function buscarCampanasEnLinea(
   pendientes.set(clave, tarea);
 
   try {
-
     return await tarea;
 
   } finally {
-
     pendientes.delete(clave);
-
   }
 }
 
 // ==========================================
-// EXPORTAR SERVICIO
+// EXPORTAR FUNCIONES
 // ==========================================
 
 module.exports = {
-
   ...base,
 
   buscarCampanasEnLinea,
 
   depurarResultado
-
 };
